@@ -39,6 +39,30 @@ the `.ly` changes.
   as the `href` on each SVG `<a>`; the frontend rewrites/opens that as
   `vscode://file/<path>:<line>:<col>`, which the OS hands to VS Code directly.
   No round-trip through the backend needed for this specific feature.
+- Select which installed LilyPond version runs the build, and switch between
+  them without restarting. Motivating case: it's completely normal to have
+  several LilyPond versions installed side by side (on this dev machine
+  alone: 2.20.0, 2.24.1, and a freshly-installed 2.26.0, none of them on
+  `PATH`), and a given score may need a specific one. A version switch in
+  the UI should trigger an immediate rebuild with the newly selected binary
+  — handy for checking whether a score still compiles clean on a new stable
+  before committing to it.
+- Render a finished PDF. The live view uses the fast SVG backend for the
+  dev loop; a "Render PDF" button on a file runs a real build through
+  LilyPond's actual PDF backend (slower, goes through Ghostscript, but
+  that's fine for a deliberate one-off action rather than something that
+  runs on every keystroke) and writes it to a configurable output location.
+
+## UI layout
+
+- **Header (global).** Not tied to any particular open file: the LilyPond
+  version picker, the default PDF output directory, and anything else that
+  applies across the whole session rather than to one score.
+- **Per-file view.** The live SVG preview for that file, plus its own
+  "Render PDF" button. Output lands in the configured directory — default
+  is next to the source `.ly` file, matching the convention already used
+  elsewhere (e.g. the guitar repo keeps `foo.pdf` beside `foo.ly`), with the
+  header setting able to override it.
 
 ## Architecture
 
@@ -64,6 +88,16 @@ the `.ly` changes.
 - **Frontend:** TBD, leaning toward staying plain (vanilla JS/HTML) rather
   than pulling in a framework — the UI surface is small (render SVG, listen
   for reload, handle clicks on `<a>` elements).
+- **Version selection.** A config file (likely
+  `~/.config/lilysvg/config.json`, with a per-project override) holds a list
+  of `{label, path}` entries plus which one is active. On Windows, installs
+  live at `C:\Program Files (x86)\lilypond-<version>\bin\lilypond.exe`
+  (never on `PATH`), so the version number can be read straight out of the
+  directory name and the list auto-populated on first run by globbing
+  `lilypond-*`; macOS/Linux installs don't follow one consistent layout, so
+  entries there are added manually. The web UI gets a version dropdown that
+  hits a backend endpoint to change the active binary and kick off an
+  immediate rebuild.
 
 ## Open questions
 
@@ -82,6 +116,11 @@ the `.ly` changes.
 - **Editor integration beyond VS Code.** `vscode://` is the easy first case;
   anything else (e.g. a plain `file://` + line number) would need a different
   URI scheme or a local helper.
+- **Output directory picker.** Plain text path input backed by the config
+  file is the simplest option and fits "simple data piping." A native
+  OS folder-browse dialog would be nicer but pulls in a per-OS dependency
+  (no good pure-Go cross-platform option) — probably not worth it unless
+  the text-path version turns out to be annoying in practice.
 
 ## Prior art considered
 
