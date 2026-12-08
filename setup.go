@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"path/filepath"
 )
 
@@ -28,10 +29,6 @@ func setupApp() http.Handler {
 	flag.Parse()
 
 	files := flag.Args()
-	if len(files) == 0 {
-		log.Printf("no files given on startup; open one with the + button")
-	}
-
 	abs := make([]string, len(files))
 	for i, f := range files {
 		a, err := filepath.Abs(f)
@@ -39,6 +36,16 @@ func setupApp() http.Handler {
 			log.Fatalf("resolving %s: %v", f, err)
 		}
 		abs[i] = a
+	}
+
+	// No files on the command line (the common case once the app is
+	// installed - it's launched by its shortcut/icon, not a terminal): fall
+	// back to whatever was open last time (see openfiles.go).
+	if len(abs) == 0 {
+		abs = restoreOpenFiles()
+	}
+	if len(abs) == 0 {
+		log.Printf("no files given on startup; open one with the + button")
 	}
 
 	vc, err := newVersionConfig(*lilypondPath)
@@ -74,4 +81,19 @@ func setupApp() http.Handler {
 	}()
 
 	return mux
+}
+
+// restoreOpenFiles loads the previously-open file set (see openfiles.go),
+// dropping any that no longer exist on disk - e.g. moved or deleted since
+// the app last ran.
+func restoreOpenFiles() []string {
+	var out []string
+	for _, p := range loadOpenFiles() {
+		if _, err := os.Stat(p); err == nil {
+			out = append(out, p)
+		} else {
+			log.Printf("skipping previously-open file that no longer exists: %s", p)
+		}
+	}
+	return out
 }

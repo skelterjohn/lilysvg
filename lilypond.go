@@ -1,6 +1,7 @@
 package main
 
 import (
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -61,21 +62,30 @@ func (ss *scoreSet) setLily(path string) {
 }
 
 // open adds path to the set if it isn't already there. Returns true if it
-// was actually added (false if it was already open).
+// was actually added (false if it was already open). Persists the new open
+// set immediately (see openfiles.go) rather than waiting for close or
+// shutdown, so a crash or kill doesn't lose track of what was open.
 func (ss *scoreSet) open(path string) bool {
 	ss.mu.Lock()
-	defer ss.mu.Unlock()
 	if _, exists := ss.scores[path]; exists {
+		ss.mu.Unlock()
 		return false
 	}
 	dir := filepath.Dir(path)
 	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	ss.scores[path] = &score{path: path, dir: dir, base: base}
 	ss.order = append(ss.order, path)
+	snapshot := append([]string(nil), ss.order...)
+	ss.mu.Unlock()
+
+	if err := saveOpenFiles(snapshot); err != nil {
+		log.Printf("saving open files: %v", err)
+	}
 	return true
 }
 
-// close removes path from the set and deletes its generated SVG pages.
+// close removes path from the set, deletes its generated SVG pages, and
+// persists the resulting open set (see open, and openfiles.go).
 func (ss *scoreSet) close(path string) {
 	ss.mu.Lock()
 	s, ok := ss.scores[path]
@@ -90,7 +100,12 @@ func (ss *scoreSet) close(path string) {
 			break
 		}
 	}
+	snapshot := append([]string(nil), ss.order...)
 	ss.mu.Unlock()
+
+	if err := saveOpenFiles(snapshot); err != nil {
+		log.Printf("saving open files: %v", err)
+	}
 
 	// buildMu, not mu: wait for any in-flight build of this score to finish
 	// before deleting its output files out from under it.
