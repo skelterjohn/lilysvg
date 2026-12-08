@@ -426,7 +426,6 @@ function VersionMenu({ onClose }) {
 
   return (
     <div className="dropdown">
-      <div className="modalTitle">LilyPond version</div>
       {/* A select-style chooser, but not a native <select>: a native one's
           OS-rendered option popup can emit a mousedown that the
           outside-click-closes listener (see App's menuRef effect) treats as
