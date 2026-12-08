@@ -35,6 +35,7 @@ type score struct {
 	log      []byte        // lilypond's stdout+stderr, growing live during a build (see liveLogWriter)
 	buildAt  time.Time     // when the in-progress (or most recent) build started
 	buildFor time.Duration // wall time of the most recently *finished* build; meaningless while building
+	includes []string      // absolute paths this score \includes, transitively (see includes.go)
 }
 
 // scoreSet is the live set of watched files. It starts from the command-line
@@ -45,10 +46,11 @@ type score struct {
 // need a specific install, not whichever one happened to be picked at
 // startup.
 type scoreSet struct {
-	mu     sync.RWMutex
-	lily   string
-	scores map[string]*score
-	order  []string // display/open order
+	mu        sync.RWMutex
+	lily      string
+	scores    map[string]*score
+	order     []string           // display/open order
+	watchHook func(string) error // set by main() once the watcher exists; lets build() start watching a newly-discovered \include's directory
 }
 
 func newScoreSet(lily string, paths []string) *scoreSet {
@@ -63,6 +65,42 @@ func (ss *scoreSet) setLily(path string) {
 	ss.mu.Lock()
 	ss.lily = path
 	ss.mu.Unlock()
+}
+
+// setWatchHook wires up the function build() calls to start watching a
+// newly-discovered \include's directory. Set once, after the watcher
+// exists (see setup.go) - build() tolerates it being nil for calls that
+// might happen before then.
+func (ss *scoreSet) setWatchHook(hook func(string) error) {
+	ss.mu.Lock()
+	ss.watchHook = hook
+	ss.mu.Unlock()
+}
+
+// scoresAffectedBy returns the open top-level score paths that should be
+// rebuilt because path changed on disk - either path is that score
+// itself, or path is one of its (transitively) \included files (see
+// includes.go). Used by the watcher, which otherwise only knows a file
+// changed, not which score(s) that implicates.
+func (ss *scoreSet) scoresAffectedBy(path string) []string {
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
+	var out []string
+	for p, s := range ss.scores {
+		if p == path {
+			out = append(out, p)
+			continue
+		}
+		s.mu.Lock()
+		for _, inc := range s.includes {
+			if inc == path {
+				out = append(out, p)
+				break
+			}
+		}
+		s.mu.Unlock()
+	}
+	return out
 }
 
 // open adds path to the set if it isn't already there. Returns true if it
@@ -172,6 +210,25 @@ func (ss *scoreSet) build(path string) {
 	s.mu.Unlock()
 
 	s.cleanOutputs() // reads only s.dir/s.base, which never change after construction - safe unlocked
+
+	// Re-parse \includes on every build, not just the first - they're
+	// ordinary edits a watched file can gain or lose. Resolved and watched
+	// before invoking lilypond so a save landing mid-build is still caught
+	// by the time this build finishes.
+	includes := collectIncludes(s.path)
+	s.mu.Lock()
+	s.includes = includes
+	s.mu.Unlock()
+	ss.mu.RLock()
+	hook := ss.watchHook
+	ss.mu.RUnlock()
+	if hook != nil {
+		for _, d := range dirsOf(includes) {
+			if err := hook(d); err != nil {
+				log.Printf("watch %s: %v", d, err)
+			}
+		}
+	}
 
 	cmd := exec.Command(lily, "-dbackend=svg", "-dpoint-and-click", "-o", s.base, s.path)
 	cmd.Dir = s.dir

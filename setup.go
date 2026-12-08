@@ -66,6 +66,7 @@ func setupApp() http.Handler {
 		log.Fatalf("starting watcher: %v", err)
 	}
 	srv.watchDir = w.watchDir
+	scores.setWatchHook(w.watchDir)
 	go w.run()
 
 	go scores.buildAll()

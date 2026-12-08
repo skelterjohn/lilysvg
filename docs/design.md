@@ -151,9 +151,14 @@ the `.ly` changes.
   Need a continuous-scroll stacking approach in the frontend.
 - **Compile errors.** How do we surface LilyPond syntax/compile errors in the
   browser instead of just silently failing to update?
-- **Multi-file scores with shared includes** (e.g. a `common.ly` included by
-  several parts). A change to the shared file needs to trigger rebuilds of
-  everything that includes it, not just itself.
+- **Multi-file scores with shared includes.** **Implemented**: every build
+  re-parses the score's `\include "..."` directives (recursively, so a
+  `common.ly` that itself includes a file one directory up is covered too),
+  resolving each relative to the file that includes it - matching how
+  LilyPond itself resolves them. The watcher starts watching every
+  newly-discovered include's directory and, on any change, rebuilds every
+  open score that transitively includes the changed file, not just a score
+  that matches the changed path exactly.
 - **Editor integration beyond VS Code.** `vscode://` is the easy first case;
   anything else (e.g. a plain `file://` + line number) would need a different
   URI scheme or a local helper.
