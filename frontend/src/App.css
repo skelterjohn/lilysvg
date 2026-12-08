@@ -130,9 +130,7 @@
 }
 
 .modal input[type='text'],
-.modal select,
-.dropdown input[type='text'],
-.dropdown select {
+.dropdown input[type='text'] {
   background: #1e1e1e;
   border: 1px solid #555;
   border-radius: 4px;
@@ -140,6 +138,34 @@
   padding: 8px;
   font: inherit;
   width: 100%;
+}
+
+.versionList {
+  display: flex;
+  flex-direction: column;
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid #555;
+  border-radius: 4px;
+}
+
+.versionOption {
+  padding: 8px;
+  cursor: pointer;
+  font-size: 13px;
+  overflow-wrap: break-word;
+}
+
+.versionOption:not(:last-child) {
+  border-bottom: 1px solid #444;
+}
+
+.versionOption:hover {
+  background: #3a3a3a;
+}
+
+.versionOption.active {
+  background: #2d6cdf;
 }
 
 .modalRow {

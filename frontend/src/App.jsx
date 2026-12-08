@@ -367,13 +367,22 @@ function VersionMenu({ onClose }) {
   return (
     <div className="dropdown">
       <div className="modalTitle">LilyPond version</div>
-      <select value={active} onChange={(e) => selectActive(e.target.value)}>
+      {/* A custom listbox, not a native <select>: a native one's OS-rendered
+          option popup can emit a mousedown that the outside-click-closes
+          listener (see App's menuRef effect) treats as "outside," closing
+          the menu before the selection actually takes - the native popup
+          isn't really part of the page's normal DOM click path. */}
+      <div className="versionList">
         {versions.map((v) => (
-          <option key={v.path} value={v.path}>
+          <div
+            key={v.path}
+            className={'versionOption' + (v.path === active ? ' active' : '')}
+            onClick={() => selectActive(v.path)}
+          >
             {v.label} — {v.path}
-          </option>
+          </div>
         ))}
-      </select>
+      </div>
       {addingPath !== null ? (
         <div className="modalRow">
           <input
