@@ -10,6 +10,7 @@
   padding: 8px 8px 0;
   background: #4a4a4a;
   flex-wrap: wrap;
+  border-bottom: 1px solid white;
 }
 
 .tab {
@@ -17,10 +18,14 @@
   border-radius: 4px 4px 0 0;
   cursor: pointer;
   background: #3a3a3a;
+  border: 1px solid transparent;
 }
 
 .tab.active {
   background: #1e1e1e;
+  border: 1px solid white;
+  border-bottom: none;
+  margin-bottom: -1px;
 }
 
 .tab.error {
