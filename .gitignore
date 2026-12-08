@@ -4,3 +4,6 @@
 testdata/*.svg
 /frontend/node_modules
 /frontend/dist
+/frontend/wailsjs
+/frontend/package.json.md5
+/build/bin

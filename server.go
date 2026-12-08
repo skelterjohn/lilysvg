@@ -36,7 +36,11 @@ func newServer(scores *scoreSet, versions *versionConfig) *server {
 	return &server{scores: scores, versions: versions}
 }
 
-func (s *server) ListenAndServe(addr string) error {
+// Mux builds the handler once - used both as the Wails window's
+// AssetServer.Handler (in-process, no network hop) and as a plain
+// http.ListenAndServe target so the app stays reachable from a regular
+// browser tab or Vite's dev proxy, not just the native window.
+func (s *server) Mux() http.Handler {
 	dist, err := fs.Sub(distFS, "frontend/dist")
 	if err != nil {
 		log.Fatalf("frontend build not found (did you run `npm run build` in frontend/?): %v", err)
@@ -51,7 +55,7 @@ func (s *server) ListenAndServe(addr string) error {
 	mux.HandleFunc("/api/lilypond", s.handleLilypondList)
 	mux.HandleFunc("/api/lilypond/active", s.handleLilypondActive)
 	mux.HandleFunc("/api/lilypond/add", s.handleLilypondAdd)
-	return http.ListenAndServe(addr, mux)
+	return mux
 }
 
 type fileInfo struct {

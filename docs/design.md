@@ -82,34 +82,43 @@ the `.ly` changes.
 
 ## Architecture
 
-- **No desktop shell for v1.** A single Go binary (`lilysvg serve` or similar)
-  runs an HTTP server; you open `localhost:<port>` in whatever browser you
-  already have. This matches the actual shape of the problem (it's a local
-  web app) and avoids packaging/webview concerns entirely.
-  - If we later want a dedicated window/dock icon, **Wails** (Go + the OS's
-    native webview) is the natural next step — no rewrite of the backend or
-    frontend needed, just a thin shell around the same HTTP/websocket
-    interface. Decided against Electron: that call for subitosfz was about
-    Chromium's more reliable `getUserMedia` handling, which doesn't apply
-    here (no mic/camera, just SVG + click events, which all native webviews
-    handle fine).
+- **Single binary, Wails shell.** Went through two earlier shapes before
+  landing here: (1) no desktop shell at all, just `localhost:<port>` in a
+  browser; (2) a thin Wails launcher that spawned a *separate* server binary
+  as a child process and reverse-proxied to it, which let the server run
+  standalone but meant two build artifacts to keep in sync, a
+  subprocess-spawning dance, and a console-hiding workaround for the child
+  process. Collapsed into one: the Wails window's `AssetServer.Handler` is
+  now the exact same `http.Handler` the app also binds to a plain TCP port
+  (`-port`, default 8787) — one process, one binary, and "also reachable
+  from a regular browser tab" falls out for free from the second listener
+  rather than needing a proxy. Decided against Electron originally: that
+  call for subitosfz was about Chromium's more reliable `getUserMedia`
+  handling, which doesn't apply here (no mic/camera, just SVG + click
+  events, which all native webviews handle fine).
 - **Backend: Go.** This is simple data piping, not something that needs
   Rust's ecosystem:
   - `fsnotify` for watching the `.ly` file(s).
   - `os/exec` to shell out to `lilypond`.
-  - Server-Sent Events (one connection per open browser tab) to push
-    "rebuilt, reload" notifications — stdlib-only (`net/http`'s chunked
-    streaming), no websocket library needed since the push is one-directional.
+  - The frontend polls `/api/files` (which includes a per-file `building`
+    flag) rather than being pushed notifications over a persistent
+    connection. An SSE-based push version of this kept producing delivery
+    issues under concurrent rebuilds (buffer overflows, and failures hard to
+    reproduce outside the real Wails webview) that a 1-second poll interval
+    sidesteps entirely, along with the lock bug that made prompt "still
+    building" reporting impossible in the first place (`score.build()` used
+    to hold its status mutex for the whole multi-second lilypond subprocess
+    call).
   - Plain HTTP handlers to serve the generated SVG(s) and the built frontend.
 - **Frontend: React, via Vite** (`frontend/`). Chosen over staying plain for
   no reason beyond preference — the UI surface is still small (tabs, an SVG
-  viewer, an SSE listener, click handling on `<a>` elements), so this is
-  about ergonomics, not necessity. `npm run build` outputs static files to
-  `frontend/dist`, which the Go binary pulls in via `go:embed` — so the
-  frontend has to be built before `go build`/`go run` will work; there's no
-  watch/rebuild wiring between the two processes yet. `vite.config.js`
-  proxies `/api` to the Go server on `:8787` for local frontend development
-  with HMR.
+  viewer, polling, click handling on `<a>` elements), so this is about
+  ergonomics, not necessity. `wails build` installs/builds the frontend and
+  embeds it (`go:embed frontend/dist`) in one step. For fast iteration
+  without a full `wails build` per change, `npm run dev`'s Vite server
+  proxies `/api` to the Go backend's plain port (see `vite.config.js`) and
+  gets full HMR in a regular browser tab - the native file-dialog bindings
+  just aren't available there, falling back to the typed-path modal.
 - **Version selection.** A config file (likely
   `~/.config/lilysvg/config.json`, with a per-project override) holds a list
   of `{label, path}` entries plus which one is active. On Windows, installs

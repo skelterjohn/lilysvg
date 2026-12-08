@@ -1,62 +1,40 @@
 package main
 
 import (
-	"flag"
-	"fmt"
 	"log"
-	"path/filepath"
+
+	"github.com/wailsapp/wails/v2"
+	"github.com/wailsapp/wails/v2/pkg/options"
+	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 )
 
+// lilysvg is a single binary: the window, the HTTP handlers, the file
+// watcher, and the embedded frontend (frontend/dist, embedded in server.go)
+// all live in one process now. An earlier version split this into a thin
+// Wails shell that spawned a separate server binary as a child process and
+// reverse-proxied to it - useful for running the server standalone in a
+// browser, but it meant two build artifacts to keep in sync, a
+// subprocess-spawning dance, and a console-hiding workaround for the child
+// process. Collapsing it into one binary removes all of that; setupApp's
+// plain TCP listener (see setup.go) preserves the "also reachable from a
+// regular browser tab" capability on its own.
 func main() {
-	port := flag.Int("port", 8787, "port to serve on")
-	lilypondPath := flag.String("lilypond", "", "path to the lilypond binary (auto-detected if omitted)")
-	flag.Parse()
+	mux := setupApp()
 
-	files := flag.Args()
-	if len(files) == 0 {
-		log.Printf("no files given on startup; open one with the + button")
-	}
-
-	abs := make([]string, len(files))
-	for i, f := range files {
-		a, err := filepath.Abs(f)
-		if err != nil {
-			log.Fatalf("resolving %s: %v", f, err)
-		}
-		abs[i] = a
-	}
-
-	vc, err := newVersionConfig(*lilypondPath)
+	app := NewApp()
+	err := wails.Run(&options.App{
+		Title:  "lilysvg",
+		Width:  1100,
+		Height: 850,
+		AssetServer: &assetserver.Options{
+			Handler: mux,
+		},
+		OnStartup: app.startup,
+		Bind: []interface{}{
+			app,
+		},
+	})
 	if err != nil {
-		log.Fatalf("setting up lilypond versions: %v", err)
-	}
-	lily := vc.activePath()
-	if lily == "" {
-		log.Fatalf("no lilypond installation found or configured; pass -lilypond /path/to/lilypond")
-	}
-	log.Printf("using lilypond: %s", lily)
-
-	scores := newScoreSet(lily, abs)
-
-	srv := newServer(scores, vc)
-
-	w, err := newWatcher(scores)
-	if err != nil {
-		log.Fatalf("starting watcher: %v", err)
-	}
-	srv.watchDir = w.watchDir
-	go w.run()
-
-	// Build in the background rather than blocking startup on it: the
-	// server used to not accept a single connection until every initial
-	// file had finished building, so one slow score held up the whole app
-	// opening even though /api/files already reports a per-file "building"
-	// flag the frontend polls for exactly this case.
-	go scores.buildAll()
-
-	addr := fmt.Sprintf("localhost:%d", *port)
-	log.Printf("lilysvg serving at http://%s", addr)
-	if err := srv.ListenAndServe(addr); err != nil {
 		log.Fatal(err)
 	}
 }
