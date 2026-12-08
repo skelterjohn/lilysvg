@@ -14,10 +14,10 @@ import (
 type watcher struct {
 	fsw    *fsnotify.Watcher
 	scores *scoreSet
-	notify func(path string)
+	notify func(path, status string)
 }
 
-func newWatcher(scores *scoreSet, notify func(path string)) (*watcher, error) {
+func newWatcher(scores *scoreSet, notify func(path, status string)) (*watcher, error) {
 	fsw, err := fsnotify.NewWatcher()
 	if err != nil {
 		return nil, err
@@ -61,8 +61,9 @@ func (w *watcher) run() {
 				t.Stop()
 			}
 			debounce[path] = time.AfterFunc(150*time.Millisecond, func() {
+				w.notify(path, "building")
 				w.scores.build(path)
-				w.notify(path)
+				w.notify(path, "done")
 			})
 		case err, ok := <-w.fsw.Errors:
 			if !ok {

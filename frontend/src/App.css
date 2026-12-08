@@ -228,10 +228,19 @@
 }
 
 .viewer {
+  position: relative;
   flex: 1 1 auto;
   min-height: 0;
   padding: 16px;
   overflow: auto;
+}
+
+.viewer.building::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: rgba(128, 128, 128, 0.45);
+  pointer-events: none;
 }
 
 .page + .page {

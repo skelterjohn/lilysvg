@@ -30,19 +30,28 @@ type server struct {
 	watchDir func(string) error // set by main() once the watcher exists
 
 	mu   sync.Mutex
-	subs map[chan string]bool
+	subs map[chan buildEvent]bool
+}
+
+// buildEvent is pushed over SSE both when a rebuild starts ("building" - so
+// the frontend can grey out stale content while it waits) and when it
+// finishes ("done" - so it knows to refetch).
+type buildEvent struct {
+	Path   string `json:"path"`
+	Status string `json:"status"`
 }
 
 func newServer(scores *scoreSet, versions *versionConfig) *server {
-	return &server{scores: scores, versions: versions, subs: map[chan string]bool{}}
+	return &server{scores: scores, versions: versions, subs: map[chan buildEvent]bool{}}
 }
 
-func (s *server) broadcast(path string) {
+func (s *server) broadcast(path, status string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	ev := buildEvent{Path: path, Status: status}
 	for ch := range s.subs {
 		select {
-		case ch <- path:
+		case ch <- ev:
 		default:
 		}
 	}
@@ -151,18 +160,25 @@ func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if s.scores.open(abs) {
-		if s.watchDir != nil {
-			if err := s.watchDir(filepath.Dir(abs)); err != nil {
-				log.Printf("watch %s: %v", filepath.Dir(abs), err)
-			}
+	isNew := s.scores.open(abs)
+	if isNew && s.watchDir != nil {
+		if err := s.watchDir(filepath.Dir(abs)); err != nil {
+			log.Printf("watch %s: %v", filepath.Dir(abs), err)
 		}
-		s.scores.build(abs)
 	}
-	s.broadcast(abs)
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"path": abs})
+
+	if isNew {
+		go func() {
+			s.broadcast(abs, "building")
+			s.scores.build(abs)
+			s.broadcast(abs, "done")
+		}()
+	} else {
+		s.broadcast(abs, "done")
+	}
 }
 
 func (s *server) handleClose(w http.ResponseWriter, r *http.Request) {
@@ -176,7 +192,7 @@ func (s *server) handleClose(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.scores.close(req.Path)
-	s.broadcast(req.Path)
+	s.broadcast(req.Path, "done")
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -193,16 +209,26 @@ func (s *server) handleLilypondList(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// rebuildAllAndBroadcast rebuilds every open file and broadcasts each one as
-// it finishes - run in the background after switching versions, so a
-// rebuild that takes several seconds (easily true for a multi-page score)
-// doesn't leave the triggering request hanging. Individual tabs pick up the
-// change via the same SSE path an on-disk edit already uses.
+// rebuildAllAndBroadcast rebuilds every open file concurrently, broadcasting
+// each one as it finishes - run in the background after switching versions,
+// so a rebuild that takes several seconds (easily true for a multi-page
+// score) doesn't leave the triggering request hanging. Concurrent, not
+// sequential: a slow file (score.mu only guards that one score's own build
+// state) would otherwise block every other open file from even starting its
+// rebuild until its turn came up, which looked indistinguishable from the
+// version switch not having taken effect at all.
 func (s *server) rebuildAllAndBroadcast() {
+	var wg sync.WaitGroup
 	for _, p := range s.scores.list() {
-		s.scores.build(p)
-		s.broadcast(p)
+		wg.Add(1)
+		go func(p string) {
+			defer wg.Done()
+			s.broadcast(p, "building")
+			s.scores.build(p)
+			s.broadcast(p, "done")
+		}(p)
 	}
+	wg.Wait()
 }
 
 // handleLilypondActive switches which lilypond binary builds run with, then
@@ -267,7 +293,7 @@ func (s *server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
 
-	ch := make(chan string, 8)
+	ch := make(chan buildEvent, 8)
 	s.mu.Lock()
 	s.subs[ch] = true
 	s.mu.Unlock()
@@ -279,8 +305,12 @@ func (s *server) handleEvents(w http.ResponseWriter, r *http.Request) {
 
 	for {
 		select {
-		case path := <-ch:
-			fmt.Fprintf(w, "data: %s\n\n", path)
+		case ev := <-ch:
+			b, err := json.Marshal(ev)
+			if err != nil {
+				continue
+			}
+			fmt.Fprintf(w, "data: %s\n\n", b)
 			flusher.Flush()
 		case <-r.Context().Done():
 			return

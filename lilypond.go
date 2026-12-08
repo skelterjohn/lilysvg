@@ -100,10 +100,19 @@ func (ss *scoreSet) get(path string) (*score, bool) {
 	return s, ok
 }
 
+// buildAll builds every file concurrently rather than one at a time, so a
+// slow score (e.g. a large multi-page one) doesn't hold up every other
+// file's initial build at startup.
 func (ss *scoreSet) buildAll() {
+	var wg sync.WaitGroup
 	for _, p := range ss.list() {
-		ss.build(p)
+		wg.Add(1)
+		go func(p string) {
+			defer wg.Done()
+			ss.build(p)
+		}(p)
 	}
+	wg.Wait()
 }
 
 func (ss *scoreSet) build(path string) {

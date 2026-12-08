@@ -5,6 +5,7 @@ export default function App() {
   const [files, setFiles] = useState([])
   const [current, setCurrent] = useState(null)
   const [pagesByPath, setPagesByPath] = useState({})
+  const [buildingPaths, setBuildingPaths] = useState(() => new Set())
   const [modalPath, setModalPath] = useState(null) // null = closed, string (possibly '') = open
   const [menuOpen, setMenuOpen] = useState(false)
   const requestedRef = useRef(new Set())
@@ -58,8 +59,27 @@ export default function App() {
     const es = new EventSource('/api/events')
     let retry
     es.onmessage = async (e) => {
+      let ev
+      try {
+        ev = JSON.parse(e.data)
+      } catch {
+        return
+      }
+      if (ev.status === 'building') {
+        setBuildingPaths((prev) => new Set(prev).add(ev.path))
+        return
+      }
+      // "done": clear the grey-wash and refetch, whether or not it's the
+      // active tab - so switching back to a background tab doesn't show
+      // stale content either.
+      setBuildingPaths((prev) => {
+        if (!prev.has(ev.path)) return prev
+        const next = new Set(prev)
+        next.delete(ev.path)
+        return next
+      })
       const data = await loadFiles()
-      const info = data.find((f) => f.path === e.data)
+      const info = data.find((f) => f.path === ev.path)
       if (info && !info.error) loadPages(info.path, info.pages)
     }
     es.onerror = () => {
@@ -188,6 +208,7 @@ export default function App() {
           active={f.path === current}
           error={f.error}
           pages={pagesByPath[f.path]}
+          building={buildingPaths.has(f.path)}
         />
       ))}
       {modalPath !== null && (
@@ -205,7 +226,7 @@ export default function App() {
 // mounted/unmounted, so each file keeps its own scroll position (a shared
 // element would reset to whatever scrollTop the previous tab left behind)
 // and its SVG only needs fetching once.
-function ScorePanel({ active, error, pages }) {
+function ScorePanel({ active, error, pages, building }) {
   const ref = useRef(null)
 
   useEffect(() => {
@@ -238,7 +259,11 @@ function ScorePanel({ active, error, pages }) {
   }
 
   return (
-    <div className="viewer" ref={ref} style={{ display: active ? 'block' : 'none' }}>
+    <div
+      className={'viewer' + (building ? ' building' : '')}
+      ref={ref}
+      style={{ display: active ? 'block' : 'none' }}
+    >
       {(pages || []).map((p, i) => (
         <div className="page" key={i} dangerouslySetInnerHTML={{ __html: p }} />
       ))}
