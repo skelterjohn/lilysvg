@@ -1,7 +1,12 @@
 #root {
-  min-height: 100vh;
   background: #1e1e1e;
   color: #eee;
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
 }
 
 .tabs {
@@ -11,10 +16,14 @@
   background: #4a4a4a;
   flex-wrap: wrap;
   border-bottom: 1px solid white;
+  flex: 0 0 auto;
 }
 
 .tab {
-  padding: 6px 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px 6px 12px;
   border-radius: 4px 4px 0 0;
   cursor: pointer;
   background: #3a3a3a;
@@ -32,7 +41,103 @@
   background: #7a2020;
 }
 
+.tabClose {
+  line-height: 1;
+  padding: 1px 4px;
+  border-radius: 3px;
+  opacity: 0.6;
+}
+
+.tabClose:hover {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.15);
+}
+
+.tabAdd {
+  padding: 6px 14px;
+  border-radius: 4px 4px 0 0;
+  cursor: pointer;
+  background: #3a3a3a;
+  border: 1px solid transparent;
+  color: #ccc;
+}
+
+.tabAdd:hover {
+  background: #5a5a5a;
+}
+
+.modalOverlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.6);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 10;
+}
+
+.modal {
+  background: #2a2a2a;
+  border: 1px solid #555;
+  border-radius: 8px;
+  padding: 20px;
+  width: 360px;
+  max-width: 90vw;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.modalTitle {
+  font-weight: 600;
+}
+
+.modal input[type='text'] {
+  background: #1e1e1e;
+  border: 1px solid #555;
+  border-radius: 4px;
+  color: #eee;
+  padding: 8px;
+  font: inherit;
+}
+
+.modalError {
+  color: #ff8080;
+  font-size: 13px;
+}
+
+.modalActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.modalActions button {
+  background: #3a3a3a;
+  border: 1px solid #555;
+  color: #eee;
+  border-radius: 4px;
+  padding: 6px 12px;
+  cursor: pointer;
+  font: inherit;
+}
+
+.modalActions button:hover {
+  background: #4a4a4a;
+}
+
+.modalActions button[type='submit'] {
+  background: #2d6cdf;
+  border-color: #2d6cdf;
+}
+
+.modalActions button[type='submit']:hover {
+  background: #3b7bf0;
+}
+
 .viewer {
+  flex: 1 1 auto;
+  min-height: 0;
   padding: 16px;
   overflow: auto;
 }
@@ -48,9 +153,12 @@
 }
 
 .buildError {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
   white-space: pre-wrap;
   color: #ff8080;
-  padding: 0 16px 16px;
+  padding: 16px;
   font-family: ui-monospace, Consolas, monospace;
   font-size: 13px;
   margin: 0;
