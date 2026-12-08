@@ -352,6 +352,7 @@ function OpenFileModal({ initialPath, onClose, onOpen }) {
 function VersionMenu({ onClose }) {
   const [versions, setVersions] = useState([])
   const [active, setActive] = useState('')
+  const [expanded, setExpanded] = useState(false)
   const [addingPath, setAddingPath] = useState(null) // null = hidden, string = the typed-path fallback is showing
   const [error, setError] = useState('')
 
@@ -364,10 +365,12 @@ function VersionMenu({ onClose }) {
       })
   }, [])
 
-  // Clicking a version applies it immediately and closes the menu, like a
-  // normal menu selection - no separate confirm step. The switch and
-  // rebuild happen in the background on the server; this doesn't wait for
-  // that to finish.
+  // Clicking a version applies it immediately and collapses the list back
+  // to the closed select box, like a normal <select> - no separate confirm
+  // step. It does NOT close the hamburger menu itself: picking a version is
+  // one administrative task among possibly others in that menu, not a
+  // reason to dismiss it. The switch and rebuild happen in the background
+  // on the server; this doesn't wait for that to finish.
   async function selectActive(path) {
     setError('')
     const res = await fetch('/api/lilypond/active', {
@@ -379,7 +382,7 @@ function VersionMenu({ onClose }) {
       setError(await res.text())
       return
     }
-    onClose()
+    setExpanded(false)
   }
 
   async function addPath(path) {
@@ -397,7 +400,8 @@ function VersionMenu({ onClose }) {
       setError(await res.text())
       return
     }
-    onClose()
+    setAddingPath(null)
+    setExpanded(false)
   }
 
   async function findAnother() {
@@ -418,26 +422,45 @@ function VersionMenu({ onClose }) {
     }
   }
 
+  const activeLabel = versions.find((v) => v.path === active)?.label || active || '(none)'
+
   return (
     <div className="dropdown">
       <div className="modalTitle">LilyPond version</div>
-      {/* A custom listbox, not a native <select>: a native one's OS-rendered
-          option popup can emit a mousedown that the outside-click-closes
-          listener (see App's menuRef effect) treats as "outside," closing
-          the menu before the selection actually takes - the native popup
-          isn't really part of the page's normal DOM click path. */}
-      <div className="versionList">
-        {versions.map((v) => (
-          <div
-            key={v.path}
-            className={'versionOption' + (v.path === active ? ' active' : '')}
-            onClick={() => selectActive(v.path)}
-          >
-            {v.label} — {v.path}
+      {/* A select-style chooser, but not a native <select>: a native one's
+          OS-rendered option popup can emit a mousedown that the
+          outside-click-closes listener (see App's menuRef effect) treats as
+          "outside," closing the menu before the selection actually takes -
+          the native popup isn't really part of the page's normal DOM click
+          path. This closed/expanded box reproduces the same interaction
+          (click to open a list, click an option to choose and close)
+          entirely in normal DOM elements. */}
+      <div className="selectBoxWrap">
+        <div className="selectBox" onClick={() => setExpanded((v) => !v)}>
+          <span className="selectBoxLabel">{activeLabel}</span>
+          <span className="selectBoxArrow">▾</span>
+        </div>
+        {expanded && (
+          <div className="versionList">
+            {versions.map((v) => (
+              <div
+                key={v.path}
+                className={'versionOption' + (v.path === active ? ' active' : '')}
+                onClick={() => selectActive(v.path)}
+                title={v.path}
+              >
+                {v.label}
+              </div>
+            ))}
+            {addingPath === null && (
+              <div className="versionOption" onClick={findAnother}>
+                Find another LilyPond version
+              </div>
+            )}
           </div>
-        ))}
+        )}
       </div>
-      {addingPath !== null ? (
+      {addingPath !== null && (
         <div className="modalRow">
           <input
             type="text"
@@ -450,10 +473,6 @@ function VersionMenu({ onClose }) {
             Add
           </button>
         </div>
-      ) : (
-        <button type="button" className="linkButton" onClick={findAnother}>
-          Find another…
-        </button>
       )}
       {error && <div className="modalError">{error}</div>}
     </div>
