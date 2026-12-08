@@ -41,6 +41,32 @@
   background: #7a2020;
 }
 
+/* Same class list applied to both the SVG icons and the spinner span so
+   swapping between them (building/error/success) never shifts the tab's
+   layout - box-sizing: border-box keeps the spinner's border inside the
+   box instead of adding to it, matching the SVGs' plain width/height. */
+.tabIcon,
+.tabSpinner {
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+}
+
+.tabSpinner {
+  display: inline-block;
+  border: 1.5px solid rgba(255, 255, 255, 0.3);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: tabSpin 0.8s linear infinite;
+}
+
+@keyframes tabSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .tabClose {
   line-height: 1;
   padding: 1px 4px;

@@ -173,6 +173,7 @@ export default function App() {
             className={'tab' + (f.path === current ? ' active' : '') + (f.error ? ' error' : '')}
             onClick={() => setCurrent(f.path)}
           >
+            <TabStatusIcon file={f} />
             <span className="tabLabel">{f.name}</span>
             <span className="tabClose" onClick={(e) => closeTab(e, f.path)}>
               ×
@@ -210,6 +211,42 @@ export default function App() {
         />
       )}
     </div>
+  )
+}
+
+// Building takes priority over a stale error/success from the previous
+// build - the file field doesn't clear until the new build actually
+// finishes.
+function TabStatusIcon({ file }) {
+  if (file.building) return <span className="tabSpinner" title="Rendering…" />
+  if (file.error) return <WarningIcon />
+  return <NoteIcon />
+}
+
+function NoteIcon() {
+  return (
+    <svg className="tabIcon" width="12" height="12" viewBox="0 0 16 16" fill="white" aria-hidden="true">
+      <ellipse cx="4.6" cy="12.2" rx="3.1" ry="2.3" transform="rotate(-18 4.6 12.2)" />
+      <rect x="7.1" y="2" width="1.3" height="10.5" />
+      <path d="M8.4 2 C 12 3 13 6 11.8 8.5 C 12.3 5.8 10.8 3.8 8.4 4.2 Z" />
+    </svg>
+  )
+}
+
+function WarningIcon() {
+  return (
+    <svg
+      className="tabIcon"
+      width="12"
+      height="12"
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+    >
+      <path d="M8 1.5 L15 14.5 H1 Z" stroke="white" strokeWidth="1.3" strokeLinejoin="round" />
+      <rect x="7.3" y="6" width="1.4" height="4" fill="white" />
+      <circle cx="8" cy="11.8" r="0.9" fill="white" />
+    </svg>
   )
 }
 
