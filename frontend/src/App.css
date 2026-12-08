@@ -37,6 +37,10 @@
   overflow: auto;
 }
 
+.page + .page {
+  margin-top: 16px;
+}
+
 .viewer svg {
   max-width: 100%;
   background: white;

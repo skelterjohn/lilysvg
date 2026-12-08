@@ -106,13 +106,18 @@ func (ss *scoreSet) build(path string) {
 
 func (s *score) cleanOutputs() {
 	os.Remove(filepath.Join(s.dir, s.base+".svg"))
-	old, _ := filepath.Glob(filepath.Join(s.dir, s.base+"-page*.svg"))
-	for _, f := range old {
-		os.Remove(f)
+	candidates, _ := filepath.Glob(filepath.Join(s.dir, s.base+"-*.svg"))
+	for _, f := range candidates {
+		if pageNumRe.MatchString(filepath.Base(f)) {
+			os.Remove(f)
+		}
 	}
 }
 
-var pageNumRe = regexp.MustCompile(`-page(\d+)\.svg$`)
+// LilyPond's SVG backend names a single-page score "<base>.svg", and a
+// multi-page score "<base>-1.svg", "<base>-2.svg", etc. (not "-pageN.svg",
+// despite what the docs' phrasing might suggest).
+var pageNumRe = regexp.MustCompile(`-(\d+)\.svg$`)
 
 func (s *score) collectPages() []string {
 	var pages []string
@@ -120,7 +125,13 @@ func (s *score) collectPages() []string {
 	if _, err := os.Stat(single); err == nil {
 		pages = append(pages, single)
 	}
-	multi, _ := filepath.Glob(filepath.Join(s.dir, s.base+"-page*.svg"))
+	candidates, _ := filepath.Glob(filepath.Join(s.dir, s.base+"-*.svg"))
+	var multi []string
+	for _, f := range candidates {
+		if pageNumRe.MatchString(filepath.Base(f)) {
+			multi = append(multi, f)
+		}
+	}
 	sort.Slice(multi, func(i, j int) bool {
 		return pageNum(multi[i]) < pageNum(multi[j])
 	})

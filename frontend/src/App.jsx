@@ -4,7 +4,7 @@ import './App.css'
 export default function App() {
   const [files, setFiles] = useState([])
   const [current, setCurrent] = useState(null)
-  const [svg, setSvg] = useState('')
+  const [pages, setPages] = useState([])
   const viewerRef = useRef(null)
 
   const loadFiles = useCallback(async () => {
@@ -34,15 +34,21 @@ export default function App() {
 
   useEffect(() => {
     if (!current) return
+    const count = files.find((f) => f.path === current)?.pages ?? 0
+    if (count === 0) {
+      setPages([])
+      return
+    }
     let cancelled = false
-    fetch('/api/svg?path=' + encodeURIComponent(current) + '&page=0')
-      .then((res) => (res.ok ? res.text() : Promise.reject(res)))
-      .then((text) => {
-        if (!cancelled) setSvg(text)
-      })
-      .catch(() => {
-        if (!cancelled) setSvg('')
-      })
+    Promise.all(
+      Array.from({ length: count }, (_, i) =>
+        fetch('/api/svg?path=' + encodeURIComponent(current) + '&page=' + i).then((res) =>
+          res.ok ? res.text() : '',
+        ),
+      ),
+    ).then((texts) => {
+      if (!cancelled) setPages(texts)
+    })
     return () => {
       cancelled = true
     }
@@ -67,7 +73,7 @@ export default function App() {
     return () => {
       for (const [a, handler] of bound) a.removeEventListener('click', handler)
     }
-  }, [svg])
+  }, [pages])
 
   const info = files.find((f) => f.path === current)
 
@@ -87,7 +93,11 @@ export default function App() {
       {info?.error ? (
         <pre className="buildError">{info.error}</pre>
       ) : (
-        <div className="viewer" ref={viewerRef} dangerouslySetInnerHTML={{ __html: svg }} />
+        <div className="viewer" ref={viewerRef}>
+          {pages.map((p, i) => (
+            <div className="page" key={i} dangerouslySetInnerHTML={{ __html: p }} />
+          ))}
+        </div>
       )}
     </>
   )
