@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 )
 
@@ -24,7 +25,8 @@ var distFS embed.FS
 // notifications to connected browser tabs over Server-Sent Events (chosen
 // over a websocket library to keep this to stdlib-only dependencies).
 type server struct {
-	scores *scoreSet
+	scores   *scoreSet
+	watchDir func(string) error // set by main() once the watcher exists
 
 	mu   sync.Mutex
 	subs map[chan string]bool
@@ -56,6 +58,8 @@ func (s *server) ListenAndServe(addr string) error {
 	mux.HandleFunc("/api/files", s.handleFiles)
 	mux.HandleFunc("/api/svg", s.handleSVG)
 	mux.HandleFunc("/api/events", s.handleEvents)
+	mux.HandleFunc("/api/open", s.handleOpen)
+	mux.HandleFunc("/api/close", s.handleClose)
 	return http.ListenAndServe(addr, mux)
 }
 
@@ -67,9 +71,12 @@ type fileInfo struct {
 }
 
 func (s *server) handleFiles(w http.ResponseWriter, r *http.Request) {
-	var out []fileInfo
-	for _, p := range s.scores.order {
-		sc := s.scores.scores[p]
+	out := []fileInfo{}
+	for _, p := range s.scores.list() {
+		sc, ok := s.scores.get(p)
+		if !ok {
+			continue
+		}
 		sc.mu.Lock()
 		out = append(out, fileInfo{
 			Path:  p,
@@ -91,7 +98,7 @@ func (s *server) handleSVG(w http.ResponseWriter, r *http.Request) {
 			page = n
 		}
 	}
-	sc, ok := s.scores.scores[path]
+	sc, ok := s.scores.get(path)
 	if !ok {
 		http.Error(w, "unknown file", http.StatusNotFound)
 		return
@@ -109,6 +116,64 @@ func (s *server) handleSVG(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "image/svg+xml")
 	w.Write(b)
+}
+
+type pathRequest struct {
+	Path string `json:"path"`
+}
+
+func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req pathRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Path) == "" {
+		http.Error(w, "missing path", http.StatusBadRequest)
+		return
+	}
+	abs, err := filepath.Abs(req.Path)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	st, err := os.Stat(abs)
+	if err != nil {
+		http.Error(w, "file not found: "+abs, http.StatusNotFound)
+		return
+	}
+	if st.IsDir() {
+		http.Error(w, "not a file: "+abs, http.StatusBadRequest)
+		return
+	}
+
+	if s.scores.open(abs) {
+		if s.watchDir != nil {
+			if err := s.watchDir(filepath.Dir(abs)); err != nil {
+				log.Printf("watch %s: %v", filepath.Dir(abs), err)
+			}
+		}
+		s.scores.build(abs)
+	}
+	s.broadcast(abs)
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]string{"path": abs})
+}
+
+func (s *server) handleClose(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req pathRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Path == "" {
+		http.Error(w, "missing path", http.StatusBadRequest)
+		return
+	}
+	s.scores.close(req.Path)
+	s.broadcast(req.Path)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *server) handleEvents(w http.ResponseWriter, r *http.Request) {

@@ -59,31 +59,84 @@ type score struct {
 	lastErr string
 }
 
+// scoreSet is the live set of watched files. It starts from the command-line
+// arguments but can grow and shrink at runtime via open()/close(), called
+// from the /api/open and /api/close handlers.
 type scoreSet struct {
-	lily   string
+	lily string
+
+	mu     sync.RWMutex
 	scores map[string]*score
-	order  []string // preserves the order files were passed on the command line
+	order  []string // display/open order
 }
 
 func newScoreSet(lily string, paths []string) *scoreSet {
 	ss := &scoreSet{lily: lily, scores: map[string]*score{}}
 	for _, p := range paths {
-		dir := filepath.Dir(p)
-		base := strings.TrimSuffix(filepath.Base(p), filepath.Ext(p))
-		ss.scores[p] = &score{path: p, dir: dir, base: base}
-		ss.order = append(ss.order, p)
+		ss.open(p)
 	}
 	return ss
 }
 
+// open adds path to the set if it isn't already there. Returns true if it
+// was actually added (false if it was already open).
+func (ss *scoreSet) open(path string) bool {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	if _, exists := ss.scores[path]; exists {
+		return false
+	}
+	dir := filepath.Dir(path)
+	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	ss.scores[path] = &score{path: path, dir: dir, base: base}
+	ss.order = append(ss.order, path)
+	return true
+}
+
+// close removes path from the set and deletes its generated SVG pages.
+func (ss *scoreSet) close(path string) {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	s, ok := ss.scores[path]
+	if !ok {
+		return
+	}
+	s.mu.Lock()
+	s.cleanOutputs()
+	s.mu.Unlock()
+	delete(ss.scores, path)
+	for i, p := range ss.order {
+		if p == path {
+			ss.order = append(ss.order[:i], ss.order[i+1:]...)
+			break
+		}
+	}
+}
+
+// list returns a snapshot of the currently open paths, in open order.
+func (ss *scoreSet) list() []string {
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
+	out := make([]string, len(ss.order))
+	copy(out, ss.order)
+	return out
+}
+
+func (ss *scoreSet) get(path string) (*score, bool) {
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
+	s, ok := ss.scores[path]
+	return s, ok
+}
+
 func (ss *scoreSet) buildAll() {
-	for _, p := range ss.order {
+	for _, p := range ss.list() {
 		ss.build(p)
 	}
 }
 
 func (ss *scoreSet) build(path string) {
-	s, ok := ss.scores[path]
+	s, ok := ss.get(path)
 	if !ok {
 		return
 	}

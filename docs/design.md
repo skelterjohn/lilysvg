@@ -34,6 +34,14 @@ the `.ly` changes.
   open browser tabs update automatically — no manual refresh.
 - One browser tab per watched file (or a tab-switcher UI within one page —
   TBD), so an ensemble's parts and full score can all be open at once.
+  **Implemented**: tabs within a single page, each closable with an `×`; a
+  `+` button opens a modal to add another file by path; `/api/open` and
+  `/api/close` mutate the live watched-file set at runtime (the set no
+  longer has to be fixed at startup). Dragging a `.ly` file onto the page
+  also opens it, with a caveat: a plain browser page can't read a dropped
+  file's absolute disk path (that's an Electron-only extension, not a web
+  standard), so the drop falls back to pre-filling the open-file modal with
+  just the filename for the user to complete into a full path.
 - Click a note in the rendered SVG → jump to that line/column in VS Code.
   LilyPond's point-and-click already embeds `textedit://<file>:<line>:<col>`
   as the `href` on each SVG `<a>`; the frontend rewrites/opens that as

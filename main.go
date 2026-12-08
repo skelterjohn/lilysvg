@@ -4,7 +4,6 @@ import (
 	"flag"
 	"fmt"
 	"log"
-	"os"
 	"path/filepath"
 )
 
@@ -15,8 +14,7 @@ func main() {
 
 	files := flag.Args()
 	if len(files) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: lilysvg [-port N] [-lilypond PATH] file.ly [file2.ly ...]")
-		os.Exit(1)
+		log.Printf("no files given on startup; open one with the + button")
 	}
 
 	abs := make([]string, len(files))
@@ -43,6 +41,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("starting watcher: %v", err)
 	}
+	srv.watchDir = w.watchDir
 	go w.run()
 
 	addr := fmt.Sprintf("localhost:%d", *port)

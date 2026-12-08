@@ -23,7 +23,7 @@ func newWatcher(scores *scoreSet, notify func(path string)) (*watcher, error) {
 		return nil, err
 	}
 	dirs := map[string]bool{}
-	for _, p := range scores.order {
+	for _, p := range scores.list() {
 		dirs[filepath.Dir(p)] = true
 	}
 	for d := range dirs {
@@ -33,6 +33,13 @@ func newWatcher(scores *scoreSet, notify func(path string)) (*watcher, error) {
 		}
 	}
 	return &watcher{fsw: fsw, scores: scores, notify: notify}, nil
+}
+
+// watchDir starts watching an additional directory - called when a file is
+// opened at runtime (via /api/open) whose directory wasn't already watched.
+// Safe to call for an already-watched directory.
+func (w *watcher) watchDir(dir string) error {
+	return w.fsw.Add(dir)
 }
 
 func (w *watcher) run() {
@@ -47,7 +54,7 @@ func (w *watcher) run() {
 				continue
 			}
 			path := ev.Name
-			if _, watched := w.scores.scores[path]; !watched {
+			if _, watched := w.scores.get(path); !watched {
 				continue
 			}
 			if t, exists := debounce[path]; exists {
