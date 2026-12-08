@@ -26,16 +26,20 @@ func main() {
 		abs[i] = a
 	}
 
-	lily, err := resolveLilypond(*lilypondPath)
+	vc, err := newVersionConfig(*lilypondPath)
 	if err != nil {
-		log.Fatalf("finding lilypond: %v", err)
+		log.Fatalf("setting up lilypond versions: %v", err)
+	}
+	lily := vc.activePath()
+	if lily == "" {
+		log.Fatalf("no lilypond installation found or configured; pass -lilypond /path/to/lilypond")
 	}
 	log.Printf("using lilypond: %s", lily)
 
 	scores := newScoreSet(lily, abs)
 	scores.buildAll()
 
-	srv := newServer(scores)
+	srv := newServer(scores, vc)
 
 	w, err := newWatcher(scores, srv.broadcast)
 	if err != nil {

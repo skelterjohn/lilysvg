@@ -33,3 +33,16 @@ func (a *App) SelectLyFile() (string, error) {
 		},
 	})
 }
+
+// SelectLilypondBinary opens the native "choose a file" dialog filtered for
+// an executable, for adding a LilyPond install the version picker didn't
+// auto-discover.
+func (a *App) SelectLilypondBinary() (string, error) {
+	return runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: "Select a lilypond executable",
+		Filters: []runtime.FileFilter{
+			{DisplayName: "Programs (*.exe)", Pattern: "*.exe"},
+			{DisplayName: "All files (*.*)", Pattern: "*.*"},
+		},
+	})
+}

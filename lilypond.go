@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,43 +10,6 @@ import (
 	"strings"
 	"sync"
 )
-
-// resolveLilypond finds the lilypond binary to use. An explicit path always
-// wins; otherwise it tries PATH, then (on Windows) the well-known versioned
-// install directories. This is a stopgap until the real version-picker
-// (docs/design.md) exists.
-func resolveLilypond(explicit string) (string, error) {
-	if explicit != "" {
-		return explicit, nil
-	}
-	if p, err := exec.LookPath("lilypond"); err == nil {
-		return p, nil
-	}
-	if p := findWindowsLilypond(); p != "" {
-		return p, nil
-	}
-	return "", fmt.Errorf("lilypond not found on PATH; pass -lilypond /path/to/lilypond")
-}
-
-func findWindowsLilypond() string {
-	patterns := []string{
-		`C:\Program Files\lilypond-*\bin\lilypond.exe`,
-		`C:\Program Files (x86)\lilypond-*\bin\lilypond.exe`,
-	}
-	var found []string
-	for _, pat := range patterns {
-		matches, _ := filepath.Glob(pat)
-		found = append(found, matches...)
-	}
-	if len(found) == 0 {
-		return ""
-	}
-	// Naive lexical sort: works for same-width version numbers (2.20 vs
-	// 2.26) but not across width changes (2.4 vs 2.26). Fine for a
-	// stopgap; the real version picker won't need to guess at all.
-	sort.Strings(found)
-	return found[len(found)-1]
-}
 
 // score tracks one watched .ly file and the SVG page(s) built from it.
 type score struct {
@@ -61,11 +23,14 @@ type score struct {
 
 // scoreSet is the live set of watched files. It starts from the command-line
 // arguments but can grow and shrink at runtime via open()/close(), called
-// from the /api/open and /api/close handlers.
+// from the /api/open and /api/close handlers. The lilypond binary it builds
+// with can also change at runtime, via setLily() (the /api/lilypond/active
+// handler) - e.g. a score written against an older version's syntax may
+// need a specific install, not whichever one happened to be picked at
+// startup.
 type scoreSet struct {
-	lily string
-
 	mu     sync.RWMutex
+	lily   string
 	scores map[string]*score
 	order  []string // display/open order
 }
@@ -76,6 +41,12 @@ func newScoreSet(lily string, paths []string) *scoreSet {
 		ss.open(p)
 	}
 	return ss
+}
+
+func (ss *scoreSet) setLily(path string) {
+	ss.mu.Lock()
+	ss.lily = path
+	ss.mu.Unlock()
 }
 
 // open adds path to the set if it isn't already there. Returns true if it
@@ -140,12 +111,16 @@ func (ss *scoreSet) build(path string) {
 	if !ok {
 		return
 	}
+	ss.mu.RLock()
+	lily := ss.lily
+	ss.mu.RUnlock()
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	s.cleanOutputs()
 
-	cmd := exec.Command(ss.lily, "-dbackend=svg", "-dpoint-and-click", "-o", s.base, s.path)
+	cmd := exec.Command(lily, "-dbackend=svg", "-dpoint-and-click", "-o", s.base, s.path)
 	cmd.Dir = s.dir
 	out, err := cmd.CombinedOutput()
 	if err != nil {

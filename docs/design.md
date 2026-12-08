@@ -48,13 +48,21 @@ the `.ly` changes.
   `vscode://file/<path>:<line>:<col>`, which the OS hands to VS Code directly.
   No round-trip through the backend needed for this specific feature.
 - Select which installed LilyPond version runs the build, and switch between
-  them without restarting. Motivating case: it's completely normal to have
-  several LilyPond versions installed side by side (on this dev machine
-  alone: 2.20.0, 2.24.1, and a freshly-installed 2.26.0, none of them on
-  `PATH`), and a given score may need a specific one. A version switch in
-  the UI should trigger an immediate rebuild with the newly selected binary
-  — handy for checking whether a score still compiles clean on a new stable
-  before committing to it.
+  them without restarting. Motivating case, confirmed in real use: opening
+  an existing score (`alegrias.ly` from the guitar repo) against the
+  auto-detected newest install (2.26.0) failed with an unknown-command
+  error that the same score doesn't hit on 2.24.1 - exactly the "a given
+  score may need a specific version" scenario this was scoped for.
+  **Implemented**: a hamburger menu in the top-right of the header opens a
+  modal with a dropdown of known versions (persisted to
+  `%AppData%\lilysvg\config.json` on Windows, auto-discovered from
+  `C:\Program Files (x86)\lilypond-*\bin\lilypond.exe` plus `PATH` on first
+  run) and a "Find another…" action to add one not already known - the
+  native file dialog in the Wails shell, a typed path in a plain browser
+  tab. Switching the dropdown rebuilds every open file immediately.
+  Probing a candidate binary (`--version`) is bounded by a 5s timeout,
+  since pointing it at an arbitrary non-CLI `.exe` can otherwise hang
+  forever waiting on a GUI window that will never close on its own.
 - Render a finished PDF. The live view uses the fast SVG backend for the
   dev loop; a "Render PDF" button on a file runs a real build through
   LilyPond's actual PDF backend (slower, goes through Ghostscript, but

@@ -26,14 +26,15 @@ var distFS embed.FS
 // over a websocket library to keep this to stdlib-only dependencies).
 type server struct {
 	scores   *scoreSet
+	versions *versionConfig
 	watchDir func(string) error // set by main() once the watcher exists
 
 	mu   sync.Mutex
 	subs map[chan string]bool
 }
 
-func newServer(scores *scoreSet) *server {
-	return &server{scores: scores, subs: map[chan string]bool{}}
+func newServer(scores *scoreSet, versions *versionConfig) *server {
+	return &server{scores: scores, versions: versions, subs: map[chan string]bool{}}
 }
 
 func (s *server) broadcast(path string) {
@@ -60,6 +61,9 @@ func (s *server) ListenAndServe(addr string) error {
 	mux.HandleFunc("/api/events", s.handleEvents)
 	mux.HandleFunc("/api/open", s.handleOpen)
 	mux.HandleFunc("/api/close", s.handleClose)
+	mux.HandleFunc("/api/lilypond", s.handleLilypondList)
+	mux.HandleFunc("/api/lilypond/active", s.handleLilypondActive)
+	mux.HandleFunc("/api/lilypond/add", s.handleLilypondAdd)
 	return http.ListenAndServe(addr, mux)
 }
 
@@ -174,6 +178,75 @@ func (s *server) handleClose(w http.ResponseWriter, r *http.Request) {
 	s.scores.close(req.Path)
 	s.broadcast(req.Path)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+type lilypondListResponse struct {
+	Versions []lilypondVersion `json:"versions"`
+	Active   string            `json:"active"`
+}
+
+func (s *server) handleLilypondList(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(lilypondListResponse{
+		Versions: s.versions.list(),
+		Active:   s.versions.activePath(),
+	})
+}
+
+// handleLilypondActive switches which lilypond binary builds run with, then
+// rebuilds every currently open file so the effect is immediate rather than
+// waiting for the next edit.
+func (s *server) handleLilypondActive(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req pathRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Path == "" {
+		http.Error(w, "missing path", http.StatusBadRequest)
+		return
+	}
+	if err := s.versions.setActive(req.Path); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	s.scores.setLily(req.Path)
+	for _, p := range s.scores.list() {
+		s.scores.build(p)
+		s.broadcast(p)
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleLilypondAdd registers a new lilypond binary (probing it to confirm
+// it's actually runnable and to derive its version label) and makes it
+// active.
+func (s *server) handleLilypondAdd(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req pathRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Path) == "" {
+		http.Error(w, "missing path", http.StatusBadRequest)
+		return
+	}
+	v, err := s.versions.add(req.Path)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := s.versions.setActive(v.Path); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	s.scores.setLily(v.Path)
+	for _, p := range s.scores.list() {
+		s.scores.build(p)
+		s.broadcast(p)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(v)
 }
 
 func (s *server) handleEvents(w http.ResponseWriter, r *http.Request) {
