@@ -81,13 +81,19 @@ the `.ly` changes.
   Rust's ecosystem:
   - `fsnotify` for watching the `.ly` file(s).
   - `os/exec` to shell out to `lilypond`.
-  - A websocket connection per open browser tab to push "rebuilt, reload"
-    events.
-  - Plain HTTP handlers to serve the generated SVG(s) and any static
-    frontend assets.
-- **Frontend:** TBD, leaning toward staying plain (vanilla JS/HTML) rather
-  than pulling in a framework — the UI surface is small (render SVG, listen
-  for reload, handle clicks on `<a>` elements).
+  - Server-Sent Events (one connection per open browser tab) to push
+    "rebuilt, reload" notifications — stdlib-only (`net/http`'s chunked
+    streaming), no websocket library needed since the push is one-directional.
+  - Plain HTTP handlers to serve the generated SVG(s) and the built frontend.
+- **Frontend: React, via Vite** (`frontend/`). Chosen over staying plain for
+  no reason beyond preference — the UI surface is still small (tabs, an SVG
+  viewer, an SSE listener, click handling on `<a>` elements), so this is
+  about ergonomics, not necessity. `npm run build` outputs static files to
+  `frontend/dist`, which the Go binary pulls in via `go:embed` — so the
+  frontend has to be built before `go build`/`go run` will work; there's no
+  watch/rebuild wiring between the two processes yet. `vite.config.js`
+  proxies `/api` to the Go server on `:8787` for local frontend development
+  with HMR.
 - **Version selection.** A config file (likely
   `~/.config/lilysvg/config.json`, with a per-project override) holds a list
   of `{label, path}` entries plus which one is active. On Windows, installs

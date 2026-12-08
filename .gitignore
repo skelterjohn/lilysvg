@@ -1,0 +1,6 @@
+/lilysvg.exe
+/lilysvg.exe~
+/lilysvg
+testdata/*.svg
+/frontend/node_modules
+/frontend/dist
