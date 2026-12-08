@@ -154,6 +154,7 @@ func (ss *scoreSet) build(path string) {
 
 	cmd := exec.Command(lily, "-dbackend=svg", "-dpoint-and-click", "-o", s.base, s.path)
 	cmd.Dir = s.dir
+	hideWindow(cmd)
 	out, err := cmd.CombinedOutput() // the slow part - deliberately not holding s.mu here
 
 	s.mu.Lock()
