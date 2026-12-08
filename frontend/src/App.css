@@ -66,6 +66,49 @@
   background: #5a5a5a;
 }
 
+.hamburgerWrap {
+  position: relative;
+  margin-left: auto;
+  align-self: center;
+}
+
+.hamburger {
+  padding: 4px 12px;
+  border-radius: 4px;
+  cursor: pointer;
+  color: #ccc;
+  font-size: 16px;
+}
+
+.hamburger:hover {
+  background: rgba(255, 255, 255, 0.15);
+  color: #fff;
+}
+
+.menuScrim {
+  position: fixed;
+  inset: 0;
+  z-index: 9;
+}
+
+.dropdown {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  margin-top: 6px;
+  z-index: 10;
+  background: #2a2a2a;
+  border: 1px solid #555;
+  border-radius: 8px;
+  padding: 16px;
+  width: 320px;
+  max-width: 90vw;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+
 .modalOverlay {
   position: fixed;
   inset: 0;
@@ -92,13 +135,42 @@
   font-weight: 600;
 }
 
-.modal input[type='text'] {
+.modal input[type='text'],
+.modal select,
+.dropdown input[type='text'],
+.dropdown select {
   background: #1e1e1e;
   border: 1px solid #555;
   border-radius: 4px;
   color: #eee;
   padding: 8px;
   font: inherit;
+  width: 100%;
+}
+
+.modalRow {
+  display: flex;
+  gap: 8px;
+}
+
+.modalRow input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.linkButton {
+  background: none;
+  border: none;
+  color: #6fa8ff;
+  cursor: pointer;
+  padding: 0;
+  text-align: left;
+  font: inherit;
+  text-decoration: underline;
+}
+
+.linkButton:hover {
+  color: #8fbbff;
 }
 
 .modalError {

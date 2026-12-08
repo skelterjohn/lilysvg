@@ -4,9 +4,10 @@ import './App.css'
 export default function App() {
   const [files, setFiles] = useState([])
   const [current, setCurrent] = useState(null)
-  const [pages, setPages] = useState([])
+  const [pagesByPath, setPagesByPath] = useState({})
   const [modalPath, setModalPath] = useState(null) // null = closed, string (possibly '') = open
-  const viewerRef = useRef(null)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const requestedRef = useRef(new Set())
 
   const loadFiles = useCallback(async () => {
     const res = await fetch('/api/files')
@@ -20,10 +21,29 @@ export default function App() {
     loadFiles()
   }, [loadFiles])
 
+  const loadPages = useCallback(async (path, count) => {
+    if (count === 0) {
+      setPagesByPath((prev) => ({ ...prev, [path]: [] }))
+      return
+    }
+    const texts = await Promise.all(
+      Array.from({ length: count }, (_, i) =>
+        fetch('/api/svg?path=' + encodeURIComponent(path) + '&page=' + i).then((res) =>
+          res.ok ? res.text() : '',
+        ),
+      ),
+    )
+    setPagesByPath((prev) => ({ ...prev, [path]: texts }))
+  }, [])
+
   useEffect(() => {
     const es = new EventSource('/api/events')
     let retry
-    es.onmessage = () => loadFiles()
+    es.onmessage = async (e) => {
+      const data = await loadFiles()
+      const info = data.find((f) => f.path === e.data)
+      if (info && !info.error) loadPages(info.path, info.pages)
+    }
     es.onerror = () => {
       es.close()
       retry = setTimeout(() => window.location.reload(), 1000)
@@ -32,53 +52,18 @@ export default function App() {
       es.close()
       clearTimeout(retry)
     }
-  }, [loadFiles])
+  }, [loadFiles, loadPages])
 
+  // Fetch pages for any open, error-free file we haven't fetched yet - not
+  // just the active one - so each tab keeps its own already-rendered panel
+  // (and therefore its own scroll position) when you switch back to it.
   useEffect(() => {
-    if (!current) {
-      setPages([])
-      return
+    for (const f of files) {
+      if (f.error || requestedRef.current.has(f.path)) continue
+      requestedRef.current.add(f.path)
+      loadPages(f.path, f.pages)
     }
-    const count = files.find((f) => f.path === current)?.pages ?? 0
-    if (count === 0) {
-      setPages([])
-      return
-    }
-    let cancelled = false
-    Promise.all(
-      Array.from({ length: count }, (_, i) =>
-        fetch('/api/svg?path=' + encodeURIComponent(current) + '&page=' + i).then((res) =>
-          res.ok ? res.text() : '',
-        ),
-      ),
-    ).then((texts) => {
-      if (!cancelled) setPages(texts)
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [current, files])
-
-  useEffect(() => {
-    const viewer = viewerRef.current
-    if (!viewer) return
-    const bound = []
-    for (const a of viewer.querySelectorAll('a')) {
-      const href = a.getAttribute('xlink:href') || a.getAttribute('href')
-      if (!href || !href.startsWith('textedit://')) continue
-      a.style.cursor = 'pointer'
-      const handler = (e) => {
-        e.preventDefault()
-        const target = toVSCodeURI(href)
-        if (target) window.location.href = target
-      }
-      a.addEventListener('click', handler)
-      bound.push([a, handler])
-    }
-    return () => {
-      for (const [a, handler] of bound) a.removeEventListener('click', handler)
-    }
-  }, [pages])
+  }, [files, loadPages])
 
   async function openPath(path) {
     const res = await fetch('/api/open', {
@@ -101,6 +86,12 @@ export default function App() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ path }),
+    })
+    requestedRef.current.delete(path)
+    setPagesByPath((prev) => {
+      const next = { ...prev }
+      delete next[path]
+      return next
     })
     const data = await loadFiles()
     setCurrent((prev) => (prev === path ? (data[0]?.path ?? null) : prev))
@@ -144,8 +135,6 @@ export default function App() {
     }
   }
 
-  const info = files.find((f) => f.path === current)
-
   return (
     <div className="app" onDragOver={onDragOver} onDrop={onDrop}>
       <div className="tabs">
@@ -164,16 +153,25 @@ export default function App() {
         <div className="tabAdd" onClick={pickFile} title="Open a file">
           +
         </div>
-      </div>
-      {info?.error ? (
-        <pre className="buildError">{info.error}</pre>
-      ) : (
-        <div className="viewer" ref={viewerRef}>
-          {pages.map((p, i) => (
-            <div className="page" key={i} dangerouslySetInnerHTML={{ __html: p }} />
-          ))}
+        <div className="hamburgerWrap">
+          <div
+            className="hamburger"
+            onClick={() => setMenuOpen((v) => !v)}
+            title="Administrative tasks"
+          >
+            ☰
+          </div>
+          {menuOpen && <VersionMenu onClose={() => setMenuOpen(false)} />}
         </div>
-      )}
+      </div>
+      {files.map((f) => (
+        <ScorePanel
+          key={f.path}
+          active={f.path === current}
+          error={f.error}
+          pages={pagesByPath[f.path]}
+        />
+      ))}
       {modalPath !== null && (
         <OpenFileModal
           initialPath={modalPath}
@@ -181,6 +179,51 @@ export default function App() {
           onOpen={openPath}
         />
       )}
+    </div>
+  )
+}
+
+// One persistent panel per open file, shown/hidden with display rather than
+// mounted/unmounted, so each file keeps its own scroll position (a shared
+// element would reset to whatever scrollTop the previous tab left behind)
+// and its SVG only needs fetching once.
+function ScorePanel({ active, error, pages }) {
+  const ref = useRef(null)
+
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const bound = []
+    for (const a of el.querySelectorAll('a')) {
+      const href = a.getAttribute('xlink:href') || a.getAttribute('href')
+      if (!href || !href.startsWith('textedit://')) continue
+      a.style.cursor = 'pointer'
+      const handler = (e) => {
+        e.preventDefault()
+        const target = toVSCodeURI(href)
+        if (target) window.location.href = target
+      }
+      a.addEventListener('click', handler)
+      bound.push([a, handler])
+    }
+    return () => {
+      for (const [a, handler] of bound) a.removeEventListener('click', handler)
+    }
+  }, [pages])
+
+  if (error) {
+    return (
+      <pre className="buildError" style={{ display: active ? 'block' : 'none' }}>
+        {error}
+      </pre>
+    )
+  }
+
+  return (
+    <div className="viewer" ref={ref} style={{ display: active ? 'block' : 'none' }}>
+      {(pages || []).map((p, i) => (
+        <div className="page" key={i} dangerouslySetInnerHTML={{ __html: p }} />
+      ))}
     </div>
   )
 }
@@ -232,6 +275,115 @@ function OpenFileModal({ initialPath, onClose, onOpen }) {
         </div>
       </form>
     </div>
+  )
+}
+
+function VersionMenu({ onClose }) {
+  const [versions, setVersions] = useState([])
+  const [active, setActive] = useState('')
+  const [addingPath, setAddingPath] = useState(null) // null = hidden, string = the typed-path fallback is showing
+  const [error, setError] = useState('')
+
+  const refresh = useCallback(async () => {
+    const res = await fetch('/api/lilypond')
+    const data = await res.json()
+    setVersions(data.versions || [])
+    setActive(data.active || '')
+  }, [])
+
+  useEffect(() => {
+    refresh()
+  }, [refresh])
+
+  async function selectActive(path) {
+    setError('')
+    const res = await fetch('/api/lilypond/active', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path }),
+    })
+    if (!res.ok) {
+      setError(await res.text())
+      return
+    }
+    await refresh()
+  }
+
+  async function addPath(path) {
+    if (!path.trim()) {
+      setError('Enter a path to a lilypond executable')
+      return
+    }
+    setError('')
+    const res = await fetch('/api/lilypond/add', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: path.trim() }),
+    })
+    if (!res.ok) {
+      setError(await res.text())
+      return
+    }
+    setAddingPath(null)
+    await refresh()
+  }
+
+  async function findAnother() {
+    setError('')
+    // Inside the Wails desktop shell this is a real native dialog; a plain
+    // browser tab can't get a path back from one (see OpenFileModal's
+    // comment), so it falls back to a typed path instead.
+    const selectBinary = window.go?.main?.App?.SelectLilypondBinary
+    if (!selectBinary) {
+      setAddingPath('')
+      return
+    }
+    try {
+      const path = await selectBinary()
+      if (path) await addPath(path)
+    } catch (err) {
+      setError(err.message || String(err))
+    }
+  }
+
+  return (
+    <>
+      <div className="menuScrim" onClick={onClose} />
+      <div className="dropdown" onClick={(e) => e.stopPropagation()}>
+        <div className="modalTitle">LilyPond version</div>
+        <select value={active} onChange={(e) => selectActive(e.target.value)}>
+          {versions.map((v) => (
+            <option key={v.path} value={v.path}>
+              {v.label} — {v.path}
+            </option>
+          ))}
+        </select>
+        {addingPath !== null ? (
+          <div className="modalRow">
+            <input
+              type="text"
+              autoFocus
+              value={addingPath}
+              onChange={(e) => setAddingPath(e.target.value)}
+              placeholder="path/to/lilypond.exe"
+            />
+            <button type="button" onClick={() => addPath(addingPath)}>
+              Add
+            </button>
+          </div>
+        ) : (
+          <button type="button" className="linkButton" onClick={findAnother}>
+            Find another…
+          </button>
+        )}
+        {error && <div className="modalError">{error}</div>}
+        <div className="modalActions">
+          <button type="button" onClick={onClose}>
+            Done
+          </button>
+        </div>
+      </div>
+    </>
   )
 }
 
