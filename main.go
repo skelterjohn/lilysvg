@@ -37,7 +37,6 @@ func main() {
 	log.Printf("using lilypond: %s", lily)
 
 	scores := newScoreSet(lily, abs)
-	scores.buildAll()
 
 	srv := newServer(scores, vc)
 
@@ -47,6 +46,13 @@ func main() {
 	}
 	srv.watchDir = w.watchDir
 	go w.run()
+
+	// Build in the background rather than blocking startup on it: the
+	// server used to not accept a single connection until every initial
+	// file had finished building, so one slow score held up the whole app
+	// opening even though /api/files already reports a per-file "building"
+	// flag the frontend polls for exactly this case.
+	go scores.buildAll()
 
 	addr := fmt.Sprintf("localhost:%d", *port)
 	log.Printf("lilysvg serving at http://%s", addr)
