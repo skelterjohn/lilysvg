@@ -193,9 +193,21 @@ func (s *server) handleLilypondList(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// rebuildAllAndBroadcast rebuilds every open file and broadcasts each one as
+// it finishes - run in the background after switching versions, so a
+// rebuild that takes several seconds (easily true for a multi-page score)
+// doesn't leave the triggering request hanging. Individual tabs pick up the
+// change via the same SSE path an on-disk edit already uses.
+func (s *server) rebuildAllAndBroadcast() {
+	for _, p := range s.scores.list() {
+		s.scores.build(p)
+		s.broadcast(p)
+	}
+}
+
 // handleLilypondActive switches which lilypond binary builds run with, then
-// rebuilds every currently open file so the effect is immediate rather than
-// waiting for the next edit.
+// rebuilds every currently open file in the background so the effect is
+// immediate rather than waiting for the next edit.
 func (s *server) handleLilypondActive(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -211,11 +223,8 @@ func (s *server) handleLilypondActive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.scores.setLily(req.Path)
-	for _, p := range s.scores.list() {
-		s.scores.build(p)
-		s.broadcast(p)
-	}
 	w.WriteHeader(http.StatusNoContent)
+	go s.rebuildAllAndBroadcast()
 }
 
 // handleLilypondAdd registers a new lilypond binary (probing it to confirm
@@ -241,10 +250,7 @@ func (s *server) handleLilypondAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.scores.setLily(v.Path)
-	for _, p := range s.scores.list() {
-		s.scores.build(p)
-		s.broadcast(p)
-	}
+	go s.rebuildAllAndBroadcast()
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(v)
 }
