@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // The frontend is a Vite + React app; `npm run build` in frontend/ must
@@ -50,6 +51,7 @@ func (s *server) Mux() http.Handler {
 	mux.Handle("/", http.FileServerFS(dist))
 	mux.HandleFunc("/api/files", s.handleFiles)
 	mux.HandleFunc("/api/svg", s.handleSVG)
+	mux.HandleFunc("/api/log", s.handleLog)
 	mux.HandleFunc("/api/open", s.handleOpen)
 	mux.HandleFunc("/api/close", s.handleClose)
 	mux.HandleFunc("/api/lilypond", s.handleLilypondList)
@@ -113,6 +115,35 @@ func (s *server) handleSVG(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "image/svg+xml")
 	w.Write(b)
+}
+
+// handleLog returns the lilypond output captured so far for path - whatever
+// liveLogWriter (see lilypond.go) has appended, mid-build or final. The
+// frontend's terminal-output modal polls this while the file is building
+// (per /api/files' building flag) and stops once it isn't.
+func (s *server) handleLog(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.Query().Get("path")
+	sc, ok := s.scores.get(path)
+	if !ok {
+		http.Error(w, "unknown file", http.StatusNotFound)
+		return
+	}
+	sc.mu.Lock()
+	logText := string(sc.log)
+	building := sc.building
+	// While building, the duration is "so far" (ticks up each poll); once
+	// done, it's the fixed wall time the finished build actually took.
+	elapsed := sc.buildFor
+	if building {
+		elapsed = time.Since(sc.buildAt)
+	}
+	sc.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{
+		"log":            logText,
+		"building":       building,
+		"elapsedSeconds": elapsed.Seconds(),
+	})
 }
 
 type pathRequest struct {

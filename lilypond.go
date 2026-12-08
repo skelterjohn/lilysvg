@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // score tracks one watched .ly file and the SVG page(s) built from it.
@@ -31,6 +32,9 @@ type score struct {
 	pages    []string
 	lastErr  string
 	building bool
+	log      []byte        // lilypond's stdout+stderr, growing live during a build (see liveLogWriter)
+	buildAt  time.Time     // when the in-progress (or most recent) build started
+	buildFor time.Duration // wall time of the most recently *finished* build; meaningless while building
 }
 
 // scoreSet is the live set of watched files. It starts from the command-line
@@ -163,6 +167,8 @@ func (ss *scoreSet) build(path string) {
 
 	s.mu.Lock()
 	s.building = true
+	s.log = nil
+	s.buildAt = time.Now()
 	s.mu.Unlock()
 
 	s.cleanOutputs() // reads only s.dir/s.base, which never change after construction - safe unlocked
@@ -170,18 +176,38 @@ func (ss *scoreSet) build(path string) {
 	cmd := exec.Command(lily, "-dbackend=svg", "-dpoint-and-click", "-o", s.base, s.path)
 	cmd.Dir = s.dir
 	hideWindow(cmd)
-	out, err := cmd.CombinedOutput() // the slow part - deliberately not holding s.mu here
+	w := &liveLogWriter{s: s}
+	cmd.Stdout = w
+	cmd.Stderr = w
+	err := cmd.Run() // the slow part - deliberately not holding s.mu here; output streams in via w as it's produced
 
 	s.mu.Lock()
 	s.building = false
+	s.buildFor = time.Since(s.buildAt)
 	if err != nil {
-		s.lastErr = string(out)
+		s.lastErr = string(s.log)
 		s.pages = nil
 	} else {
 		s.lastErr = ""
 		s.pages = s.collectPages()
 	}
 	s.mu.Unlock()
+}
+
+// liveLogWriter appends everything lilypond writes to s.log as it's
+// written, under s.mu, rather than buffering it all up for a single
+// CombinedOutput() at the end - so a terminal-output viewer (see /api/log
+// in server.go) can show the build in progress instead of a wall of text
+// after the fact.
+type liveLogWriter struct {
+	s *score
+}
+
+func (w *liveLogWriter) Write(p []byte) (int, error) {
+	w.s.mu.Lock()
+	w.s.log = append(w.s.log, p...)
+	w.s.mu.Unlock()
+	return len(p), nil
 }
 
 func (s *score) cleanOutputs() {

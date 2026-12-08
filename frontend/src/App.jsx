@@ -6,6 +6,7 @@ export default function App() {
   const [current, setCurrent] = useState(null)
   const [pagesByPath, setPagesByPath] = useState({})
   const [modalPath, setModalPath] = useState(null) // null = closed, string (possibly '') = open
+  const [logPath, setLogPath] = useState(null) // path whose terminal-output modal is open, or null
   const [menuOpen, setMenuOpen] = useState(false)
   const requestedRef = useRef(new Set())
   const buildingRef = useRef(new Set()) // paths that were building as of the last poll
@@ -173,7 +174,16 @@ export default function App() {
             className={'tab' + (f.path === current ? ' active' : '') + (f.error ? ' error' : '')}
             onClick={() => setCurrent(f.path)}
           >
-            <TabStatusIcon file={f} />
+            <span
+              className="tabIconWrap"
+              onClick={(e) => {
+                e.stopPropagation()
+                setLogPath(f.path)
+              }}
+              title="Show build output"
+            >
+              <TabStatusIcon file={f} />
+            </span>
             <span className="tabLabel">{f.name}</span>
             <span className="tabClose" onClick={(e) => closeTab(e, f.path)}>
               ×
@@ -210,6 +220,70 @@ export default function App() {
           onOpen={openPath}
         />
       )}
+      {logPath !== null && <LogModal path={logPath} onClose={() => setLogPath(null)} />}
+    </div>
+  )
+}
+
+// Shows lilypond's captured stdout+stderr for one file. Polls /api/log
+// itself (rather than relying on the app's slower 1s /api/files poll) so
+// the output visibly streams in while a build known to take many seconds is
+// running, and stops polling as soon as the response says the build is
+// done - the log value from that same response is already the final one.
+function LogModal({ path, onClose }) {
+  const [log, setLog] = useState('')
+  const [building, setBuilding] = useState(true)
+  const [elapsed, setElapsed] = useState(0)
+  const preRef = useRef(null)
+
+  useEffect(() => {
+    let cancelled = false
+    let timer = null
+
+    async function poll() {
+      let data
+      try {
+        const res = await fetch('/api/log?path=' + encodeURIComponent(path))
+        data = await res.json()
+      } catch {
+        return
+      }
+      if (cancelled) return
+      setLog(data.log || '')
+      setBuilding(!!data.building)
+      setElapsed(data.elapsedSeconds || 0)
+      if (data.building) {
+        timer = setTimeout(poll, 300)
+      }
+    }
+    poll()
+
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [path])
+
+  useEffect(() => {
+    const el = preRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [log])
+
+  return (
+    <div className="modalOverlay" onClick={onClose}>
+      <div className="modal logModal" onClick={(e) => e.stopPropagation()}>
+        <div className="modalTitle">
+          Build output ({Math.round(elapsed)}s{building ? '…' : ''})
+        </div>
+        <pre className="logContent" ref={preRef}>
+          {log || (building ? 'Starting…' : '(no output)')}
+        </pre>
+        <div className="modalActions">
+          <button type="button" onClick={onClose}>
+            Close
+          </button>
+        </div>
+      </div>
     </div>
   )
 }

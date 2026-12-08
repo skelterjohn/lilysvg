@@ -67,6 +67,17 @@
   }
 }
 
+.tabIconWrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 3px;
+}
+
+.tabIconWrap:hover {
+  background: rgba(255, 255, 255, 0.15);
+}
+
 .tabClose {
   line-height: 1;
   padding: 1px 4px;
@@ -278,6 +289,26 @@
 
 .modalActions button[type='submit']:hover {
   background: #3b7bf0;
+}
+
+.logModal {
+  width: 640px;
+  max-width: 90vw;
+  height: 70vh;
+}
+
+.logContent {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  background: #1e1e1e;
+  border: 1px solid #555;
+  border-radius: 4px;
+  padding: 10px;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+  margin: 0;
 }
 
 .viewer {
