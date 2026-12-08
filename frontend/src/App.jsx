@@ -8,6 +8,24 @@ export default function App() {
   const [modalPath, setModalPath] = useState(null) // null = closed, string (possibly '') = open
   const [menuOpen, setMenuOpen] = useState(false)
   const requestedRef = useRef(new Set())
+  const menuRef = useRef(null)
+
+  // A dropdown, not a modal: clicking elsewhere should close this and still
+  // do whatever that click normally does (switch tabs, scroll the
+  // document) rather than being swallowed by an overlay. mousedown (not
+  // click) so this fires, and the menu is gone, before the click itself
+  // lands on whatever's underneath. The ref covers the hamburger button
+  // itself too, not just the dropdown - otherwise clicking the hamburger to
+  // close the open menu would mousedown-close it here and then its own
+  // onClick toggle would immediately reopen it.
+  useEffect(() => {
+    if (!menuOpen) return
+    function handlePointerDown(e) {
+      if (menuRef.current && !menuRef.current.contains(e.target)) setMenuOpen(false)
+    }
+    document.addEventListener('mousedown', handlePointerDown)
+    return () => document.removeEventListener('mousedown', handlePointerDown)
+  }, [menuOpen])
 
   const loadFiles = useCallback(async () => {
     const res = await fetch('/api/files')
@@ -153,7 +171,7 @@ export default function App() {
         <div className="tabAdd" onClick={pickFile} title="Open a file">
           +
         </div>
-        <div className="hamburgerWrap">
+        <div className="hamburgerWrap" ref={menuRef}>
           <div
             className="hamburger"
             onClick={() => setMenuOpen((v) => !v)}
@@ -347,43 +365,40 @@ function VersionMenu({ onClose }) {
   }
 
   return (
-    <>
-      <div className="menuScrim" onClick={onClose} />
-      <div className="dropdown" onClick={(e) => e.stopPropagation()}>
-        <div className="modalTitle">LilyPond version</div>
-        <select value={active} onChange={(e) => selectActive(e.target.value)}>
-          {versions.map((v) => (
-            <option key={v.path} value={v.path}>
-              {v.label} — {v.path}
-            </option>
-          ))}
-        </select>
-        {addingPath !== null ? (
-          <div className="modalRow">
-            <input
-              type="text"
-              autoFocus
-              value={addingPath}
-              onChange={(e) => setAddingPath(e.target.value)}
-              placeholder="path/to/lilypond.exe"
-            />
-            <button type="button" onClick={() => addPath(addingPath)}>
-              Add
-            </button>
-          </div>
-        ) : (
-          <button type="button" className="linkButton" onClick={findAnother}>
-            Find another…
-          </button>
-        )}
-        {error && <div className="modalError">{error}</div>}
-        <div className="modalActions">
-          <button type="button" onClick={onClose}>
-            Done
+    <div className="dropdown">
+      <div className="modalTitle">LilyPond version</div>
+      <select value={active} onChange={(e) => selectActive(e.target.value)}>
+        {versions.map((v) => (
+          <option key={v.path} value={v.path}>
+            {v.label} — {v.path}
+          </option>
+        ))}
+      </select>
+      {addingPath !== null ? (
+        <div className="modalRow">
+          <input
+            type="text"
+            autoFocus
+            value={addingPath}
+            onChange={(e) => setAddingPath(e.target.value)}
+            placeholder="path/to/lilypond.exe"
+          />
+          <button type="button" onClick={() => addPath(addingPath)}>
+            Add
           </button>
         </div>
+      ) : (
+        <button type="button" className="linkButton" onClick={findAnother}>
+          Find another…
+        </button>
+      )}
+      {error && <div className="modalError">{error}</div>}
+      <div className="modalActions">
+        <button type="button" onClick={onClose}>
+          Done
+        </button>
       </div>
-    </>
+    </div>
   )
 }
 
