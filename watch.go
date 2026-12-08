@@ -14,10 +14,9 @@ import (
 type watcher struct {
 	fsw    *fsnotify.Watcher
 	scores *scoreSet
-	notify func(path, status string)
 }
 
-func newWatcher(scores *scoreSet, notify func(path, status string)) (*watcher, error) {
+func newWatcher(scores *scoreSet) (*watcher, error) {
 	fsw, err := fsnotify.NewWatcher()
 	if err != nil {
 		return nil, err
@@ -32,7 +31,7 @@ func newWatcher(scores *scoreSet, notify func(path, status string)) (*watcher, e
 			return nil, err
 		}
 	}
-	return &watcher{fsw: fsw, scores: scores, notify: notify}, nil
+	return &watcher{fsw: fsw, scores: scores}, nil
 }
 
 // watchDir starts watching an additional directory - called when a file is
@@ -61,9 +60,7 @@ func (w *watcher) run() {
 				t.Stop()
 			}
 			debounce[path] = time.AfterFunc(150*time.Millisecond, func() {
-				w.notify(path, "building")
 				w.scores.build(path)
-				w.notify(path, "done")
 			})
 		case err, ok := <-w.fsw.Errors:
 			if !ok {

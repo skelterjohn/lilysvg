@@ -12,13 +12,24 @@ import (
 )
 
 // score tracks one watched .ly file and the SVG page(s) built from it.
+//
+// Two mutexes, deliberately: buildMu serializes actual lilypond invocations
+// for this score (held for the full multi-second build) and is never
+// touched by status reads; mu guards the small pages/lastErr/building
+// fields below and is only ever held briefly. A single mutex held for the
+// whole build would mean a status read (e.g. the /api/files poll) blocks
+// for however long the build takes - making it impossible to report
+// "still building" promptly, which is the whole point of the flag.
 type score struct {
-	mu      sync.Mutex
-	path    string // absolute path to the .ly file
-	dir     string
-	base    string // filename without extension
-	pages   []string
-	lastErr string
+	buildMu sync.Mutex
+
+	mu       sync.Mutex
+	path     string // absolute path to the .ly file
+	dir      string
+	base     string // filename without extension
+	pages    []string
+	lastErr  string
+	building bool
 }
 
 // scoreSet is the live set of watched files. It starts from the command-line
@@ -67,14 +78,11 @@ func (ss *scoreSet) open(path string) bool {
 // close removes path from the set and deletes its generated SVG pages.
 func (ss *scoreSet) close(path string) {
 	ss.mu.Lock()
-	defer ss.mu.Unlock()
 	s, ok := ss.scores[path]
 	if !ok {
+		ss.mu.Unlock()
 		return
 	}
-	s.mu.Lock()
-	s.cleanOutputs()
-	s.mu.Unlock()
 	delete(ss.scores, path)
 	for i, p := range ss.order {
 		if p == path {
@@ -82,6 +90,13 @@ func (ss *scoreSet) close(path string) {
 			break
 		}
 	}
+	ss.mu.Unlock()
+
+	// buildMu, not mu: wait for any in-flight build of this score to finish
+	// before deleting its output files out from under it.
+	s.buildMu.Lock()
+	s.cleanOutputs()
+	s.buildMu.Unlock()
 }
 
 // list returns a snapshot of the currently open paths, in open order.
@@ -124,21 +139,33 @@ func (ss *scoreSet) build(path string) {
 	lily := ss.lily
 	ss.mu.RUnlock()
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	// buildMu serializes concurrent build() calls for this score (e.g. a
+	// watcher-triggered rebuild landing at the same moment as a version
+	// switch) - two lilypond processes writing the same -o target at once
+	// would corrupt the output.
+	s.buildMu.Lock()
+	defer s.buildMu.Unlock()
 
-	s.cleanOutputs()
+	s.mu.Lock()
+	s.building = true
+	s.mu.Unlock()
+
+	s.cleanOutputs() // reads only s.dir/s.base, which never change after construction - safe unlocked
 
 	cmd := exec.Command(lily, "-dbackend=svg", "-dpoint-and-click", "-o", s.base, s.path)
 	cmd.Dir = s.dir
-	out, err := cmd.CombinedOutput()
+	out, err := cmd.CombinedOutput() // the slow part - deliberately not holding s.mu here
+
+	s.mu.Lock()
+	s.building = false
 	if err != nil {
 		s.lastErr = string(out)
 		s.pages = nil
-		return
+	} else {
+		s.lastErr = ""
+		s.pages = s.collectPages()
 	}
-	s.lastErr = ""
-	s.pages = s.collectPages()
+	s.mu.Unlock()
 }
 
 func (s *score) cleanOutputs() {

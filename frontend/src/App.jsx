@@ -1,15 +1,20 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import './App.css'
 
 export default function App() {
   const [files, setFiles] = useState([])
   const [current, setCurrent] = useState(null)
   const [pagesByPath, setPagesByPath] = useState({})
-  const [buildingPaths, setBuildingPaths] = useState(() => new Set())
   const [modalPath, setModalPath] = useState(null) // null = closed, string (possibly '') = open
   const [menuOpen, setMenuOpen] = useState(false)
   const requestedRef = useRef(new Set())
+  const buildingRef = useRef(new Set()) // paths that were building as of the last poll
   const menuRef = useRef(null)
+
+  const buildingPaths = useMemo(
+    () => new Set(files.filter((f) => f.building).map((f) => f.path)),
+    [files],
+  )
 
   // A dropdown, not a modal: clicking elsewhere should close this and still
   // do whatever that click normally does (switch tabs, scroll the
@@ -28,18 +33,6 @@ export default function App() {
     return () => document.removeEventListener('mousedown', handlePointerDown)
   }, [menuOpen])
 
-  const loadFiles = useCallback(async () => {
-    const res = await fetch('/api/files')
-    const data = await res.json()
-    setFiles(data)
-    setCurrent((prev) => prev ?? data[0]?.path ?? null)
-    return data
-  }, [])
-
-  useEffect(() => {
-    loadFiles()
-  }, [loadFiles])
-
   const loadPages = useCallback(async (path, count) => {
     if (count === 0) {
       setPagesByPath((prev) => ({ ...prev, [path]: [] }))
@@ -55,49 +48,47 @@ export default function App() {
     setPagesByPath((prev) => ({ ...prev, [path]: texts }))
   }, [])
 
-  useEffect(() => {
-    const es = new EventSource('/api/events')
-    let retry
-    es.onmessage = async (e) => {
-      let ev
-      try {
-        ev = JSON.parse(e.data)
-      } catch {
-        return
-      }
-      if (ev.status === 'building') {
-        setBuildingPaths((prev) => new Set(prev).add(ev.path))
-        return
-      }
-      // "done": clear the grey-wash and refetch, whether or not it's the
-      // active tab - so switching back to a background tab doesn't show
-      // stale content either.
-      setBuildingPaths((prev) => {
-        if (!prev.has(ev.path)) return prev
-        const next = new Set(prev)
-        next.delete(ev.path)
-        return next
-      })
-      const data = await loadFiles()
-      const info = data.find((f) => f.path === ev.path)
-      if (info && !info.error) loadPages(info.path, info.pages)
-    }
-    es.onerror = () => {
-      es.close()
-      retry = setTimeout(() => window.location.reload(), 1000)
-    }
-    return () => {
-      es.close()
-      clearTimeout(retry)
-    }
-  }, [loadFiles, loadPages])
+  // Polls rather than being pushed notifications over a persistent
+  // connection - an earlier SSE-based version of this kept producing
+  // delivery issues under concurrent rebuilds (buffer overflows, and
+  // failures that were hard to reproduce outside the real Wails webview).
+  // Polling is trivially robust and just as responsive at this scale.
+  const loadFiles = useCallback(async () => {
+    const res = await fetch('/api/files')
+    const data = await res.json()
+    setFiles(data)
+    setCurrent((prev) => prev ?? data[0]?.path ?? null)
 
-  // Fetch pages for any open, error-free file we haven't fetched yet - not
-  // just the active one - so each tab keeps its own already-rendered panel
-  // (and therefore its own scroll position) when you switch back to it.
+    // A file that was building and now isn't just finished a rebuild -
+    // refetch its pages regardless of whether we'd already fetched before,
+    // since the content may have changed.
+    const wasBuilding = buildingRef.current
+    const nowBuilding = new Set(data.filter((f) => f.building).map((f) => f.path))
+    for (const f of data) {
+      if (wasBuilding.has(f.path) && !nowBuilding.has(f.path) && !f.error) {
+        loadPages(f.path, f.pages)
+      }
+    }
+    buildingRef.current = nowBuilding
+
+    return data
+  }, [loadPages])
+
+  useEffect(() => {
+    loadFiles()
+    const interval = setInterval(loadFiles, 1000)
+    return () => clearInterval(interval)
+  }, [loadFiles])
+
+  // Fetch pages for any open, error-free, not-currently-building file we
+  // haven't fetched yet - not just the active one - so each tab keeps its
+  // own already-rendered panel (and therefore its own scroll position) when
+  // you switch back to it. A fallback net alongside the transition
+  // detection above, for a file that finishes between two polls without
+  // ever being observed mid-build.
   useEffect(() => {
     for (const f of files) {
-      if (f.error || requestedRef.current.has(f.path)) continue
+      if (f.error || f.building || requestedRef.current.has(f.path)) continue
       requestedRef.current.add(f.path)
       loadPages(f.path, f.pages)
     }
@@ -327,17 +318,19 @@ function VersionMenu({ onClose }) {
   const [addingPath, setAddingPath] = useState(null) // null = hidden, string = the typed-path fallback is showing
   const [error, setError] = useState('')
 
-  const refresh = useCallback(async () => {
-    const res = await fetch('/api/lilypond')
-    const data = await res.json()
-    setVersions(data.versions || [])
-    setActive(data.active || '')
+  useEffect(() => {
+    fetch('/api/lilypond')
+      .then((res) => res.json())
+      .then((data) => {
+        setVersions(data.versions || [])
+        setActive(data.active || '')
+      })
   }, [])
 
-  useEffect(() => {
-    refresh()
-  }, [refresh])
-
+  // Clicking a version applies it immediately and closes the menu, like a
+  // normal menu selection - no separate confirm step. The switch and
+  // rebuild happen in the background on the server; this doesn't wait for
+  // that to finish.
   async function selectActive(path) {
     setError('')
     const res = await fetch('/api/lilypond/active', {
@@ -349,7 +342,7 @@ function VersionMenu({ onClose }) {
       setError(await res.text())
       return
     }
-    await refresh()
+    onClose()
   }
 
   async function addPath(path) {
@@ -367,8 +360,7 @@ function VersionMenu({ onClose }) {
       setError(await res.text())
       return
     }
-    setAddingPath(null)
-    await refresh()
+    onClose()
   }
 
   async function findAnother() {
@@ -427,11 +419,6 @@ function VersionMenu({ onClose }) {
         </button>
       )}
       {error && <div className="modalError">{error}</div>}
-      <div className="modalActions">
-        <button type="button" onClick={onClose}>
-          Done
-        </button>
-      </div>
     </div>
   )
 }

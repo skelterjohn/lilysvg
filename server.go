@@ -3,7 +3,6 @@ package main
 import (
 	"embed"
 	"encoding/json"
-	"fmt"
 	"io/fs"
 	"log"
 	"net/http"
@@ -21,40 +20,20 @@ import (
 //go:embed frontend/dist
 var distFS embed.FS
 
-// server exposes the current build state over HTTP and pushes rebuild
-// notifications to connected browser tabs over Server-Sent Events (chosen
-// over a websocket library to keep this to stdlib-only dependencies).
+// server exposes the current build state over HTTP. The frontend polls
+// /api/files rather than being pushed notifications over a persistent
+// connection (an earlier SSE-based version of this kept producing delivery
+// issues under concurrent rebuilds - buffer overflows, and failures that
+// were hard to reproduce outside the real Wails webview) - polling is
+// trivially robust and just as responsive at this scale.
 type server struct {
 	scores   *scoreSet
 	versions *versionConfig
 	watchDir func(string) error // set by main() once the watcher exists
-
-	mu   sync.Mutex
-	subs map[chan buildEvent]bool
-}
-
-// buildEvent is pushed over SSE both when a rebuild starts ("building" - so
-// the frontend can grey out stale content while it waits) and when it
-// finishes ("done" - so it knows to refetch).
-type buildEvent struct {
-	Path   string `json:"path"`
-	Status string `json:"status"`
 }
 
 func newServer(scores *scoreSet, versions *versionConfig) *server {
-	return &server{scores: scores, versions: versions, subs: map[chan buildEvent]bool{}}
-}
-
-func (s *server) broadcast(path, status string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	ev := buildEvent{Path: path, Status: status}
-	for ch := range s.subs {
-		select {
-		case ch <- ev:
-		default:
-		}
-	}
+	return &server{scores: scores, versions: versions}
 }
 
 func (s *server) ListenAndServe(addr string) error {
@@ -67,7 +46,6 @@ func (s *server) ListenAndServe(addr string) error {
 	mux.Handle("/", http.FileServerFS(dist))
 	mux.HandleFunc("/api/files", s.handleFiles)
 	mux.HandleFunc("/api/svg", s.handleSVG)
-	mux.HandleFunc("/api/events", s.handleEvents)
 	mux.HandleFunc("/api/open", s.handleOpen)
 	mux.HandleFunc("/api/close", s.handleClose)
 	mux.HandleFunc("/api/lilypond", s.handleLilypondList)
@@ -77,10 +55,11 @@ func (s *server) ListenAndServe(addr string) error {
 }
 
 type fileInfo struct {
-	Path  string `json:"path"`
-	Name  string `json:"name"`
-	Pages int    `json:"pages"`
-	Error string `json:"error,omitempty"`
+	Path     string `json:"path"`
+	Name     string `json:"name"`
+	Pages    int    `json:"pages"`
+	Error    string `json:"error,omitempty"`
+	Building bool   `json:"building"`
 }
 
 func (s *server) handleFiles(w http.ResponseWriter, r *http.Request) {
@@ -92,10 +71,11 @@ func (s *server) handleFiles(w http.ResponseWriter, r *http.Request) {
 		}
 		sc.mu.Lock()
 		out = append(out, fileInfo{
-			Path:  p,
-			Name:  filepath.Base(p),
-			Pages: len(sc.pages),
-			Error: sc.lastErr,
+			Path:     p,
+			Name:     filepath.Base(p),
+			Pages:    len(sc.pages),
+			Error:    sc.lastErr,
+			Building: sc.building,
 		})
 		sc.mu.Unlock()
 	}
@@ -171,13 +151,7 @@ func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]string{"path": abs})
 
 	if isNew {
-		go func() {
-			s.broadcast(abs, "building")
-			s.scores.build(abs)
-			s.broadcast(abs, "done")
-		}()
-	} else {
-		s.broadcast(abs, "done")
+		go s.scores.build(abs)
 	}
 }
 
@@ -192,7 +166,6 @@ func (s *server) handleClose(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.scores.close(req.Path)
-	s.broadcast(req.Path, "done")
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -209,31 +182,42 @@ func (s *server) handleLilypondList(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// rebuildAllAndBroadcast rebuilds every open file concurrently, broadcasting
-// each one as it finishes - run in the background after switching versions,
-// so a rebuild that takes several seconds (easily true for a multi-page
-// score) doesn't leave the triggering request hanging. Concurrent, not
-// sequential: a slow file (score.mu only guards that one score's own build
-// state) would otherwise block every other open file from even starting its
-// rebuild until its turn came up, which looked indistinguishable from the
-// version switch not having taken effect at all.
-func (s *server) rebuildAllAndBroadcast() {
+// rebuildAll rebuilds every open file concurrently - run in the background
+// after switching versions, so a rebuild that takes several seconds (easily
+// true for a multi-page score) doesn't leave the triggering request
+// hanging. Concurrent, not sequential: a slow file would otherwise block
+// every other open file from even starting its rebuild until its turn came
+// up, which looked indistinguishable from the version switch not having
+// taken effect at all.
+func (s *server) rebuildAll() {
 	var wg sync.WaitGroup
 	for _, p := range s.scores.list() {
 		wg.Add(1)
 		go func(p string) {
 			defer wg.Done()
-			s.broadcast(p, "building")
 			s.scores.build(p)
-			s.broadcast(p, "done")
 		}(p)
 	}
 	wg.Wait()
 }
 
-// handleLilypondActive switches which lilypond binary builds run with, then
-// rebuilds every currently open file in the background so the effect is
-// immediate rather than waiting for the next edit.
+// switchVersionAndRebuild switches the lilypond binary builds run with,
+// rebuilds every open file with it, and only then marks the version
+// "active" - so the version picker never claims a version is active while
+// open documents still reflect the previous one. The frontend polls
+// /api/lilypond and shows the requested version as merely pending until
+// this finishes and the active field actually changes.
+func (s *server) switchVersionAndRebuild(path string) {
+	s.scores.setLily(path)
+	s.rebuildAll()
+	if err := s.versions.setActive(path); err != nil {
+		log.Printf("saving active lilypond version: %v", err)
+	}
+}
+
+// handleLilypondActive kicks off switchVersionAndRebuild in the background,
+// so a rebuild that takes several seconds (easily true for a multi-page
+// score) doesn't leave the triggering request hanging.
 func (s *server) handleLilypondActive(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -244,18 +228,13 @@ func (s *server) handleLilypondActive(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing path", http.StatusBadRequest)
 		return
 	}
-	if err := s.versions.setActive(req.Path); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	s.scores.setLily(req.Path)
 	w.WriteHeader(http.StatusNoContent)
-	go s.rebuildAllAndBroadcast()
+	go s.switchVersionAndRebuild(req.Path)
 }
 
 // handleLilypondAdd registers a new lilypond binary (probing it to confirm
-// it's actually runnable and to derive its version label) and makes it
-// active.
+// it's actually runnable and to derive its version label), then switches to
+// it the same way handleLilypondActive does.
 func (s *server) handleLilypondAdd(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -271,49 +250,7 @@ func (s *server) handleLilypondAdd(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if err := s.versions.setActive(v.Path); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	s.scores.setLily(v.Path)
-	go s.rebuildAllAndBroadcast()
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(v)
-}
-
-func (s *server) handleEvents(w http.ResponseWriter, r *http.Request) {
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.WriteHeader(http.StatusOK)
-	flusher.Flush()
-
-	ch := make(chan buildEvent, 8)
-	s.mu.Lock()
-	s.subs[ch] = true
-	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		delete(s.subs, ch)
-		s.mu.Unlock()
-	}()
-
-	for {
-		select {
-		case ev := <-ch:
-			b, err := json.Marshal(ev)
-			if err != nil {
-				continue
-			}
-			fmt.Fprintf(w, "data: %s\n\n", b)
-			flusher.Flush()
-		case <-r.Context().Done():
-			return
-		}
-	}
+	go s.switchVersionAndRebuild(v.Path)
 }

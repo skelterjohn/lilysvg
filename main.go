@@ -41,7 +41,7 @@ func main() {
 
 	srv := newServer(scores, vc)
 
-	w, err := newWatcher(scores, srv.broadcast)
+	w, err := newWatcher(scores)
 	if err != nil {
 		log.Fatalf("starting watcher: %v", err)
 	}
