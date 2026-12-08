@@ -132,11 +132,21 @@ the `.ly` changes.
 
 ## Open questions
 
-- **Process-per-build vs. warm process.** Spawning `lilypond` fresh on every
-  save pays Guile/Scheme startup cost each time. Hacklily avoids this with a
-  long-lived LilyPond process reading one request per line over stdin/stdout.
-  Worth doing if rebuild latency is noticeable; adds complexity we might not
-  need for small files.
+- **Process-per-build vs. warm process.** Considered and decided against, for
+  now. Measured cost of spawning `lilypond` fresh: `--version` (no real
+  compile) returns in ~20ms, while an actual trivial compile consistently
+  takes ~550-590ms - so the fixed per-invocation overhead (process spawn,
+  Guile/Scheme startup) is real but small next to the compile itself.
+  Hacklily's approach (a long-lived process reading one request per line over
+  stdin/stdout) would need an internal, undocumented Guile/Scheme entry point
+  rather than any officially supported LilyPond server mode, making it
+  fragile across exactly the range of versions this app exists to switch
+  between. A single global warm process would also reintroduce the
+  sequential-build-blocking bug already fixed in this session (one slow
+  score would stall every other score's rebuild); one warm process per open
+  file avoids that but wastes resources, and a pool would still compound the
+  per-version fragility problem. Keeping the current fresh-process-per-build
+  behavior unless rebuild latency becomes an actual complaint.
 - **Multi-page scores.** LilyPond's SVG backend emits one file per page.
   Need a continuous-scroll stacking approach in the frontend.
 - **Compile errors.** How do we surface LilyPond syntax/compile errors in the
